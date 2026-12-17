@@ -1,0 +1,32 @@
+{
+  "browserChannel": "chrome",
+  "targetUrl": "http://localhost:3000",
+  "clickKeywords": [
+    "Module wählen",
+    "Select modules",
+    "Book Now",
+    "Select Slot",
+    "Apply Now"
+  ],
+  "customSelector": "",
+  "matchText": "",
+  "dateHint": "",
+  "formatHint": "",
+  "workers": 2,
+  "maxStandbyReserve": 1,
+  "pollIntervalMs": 3000,
+  "highDemandRetryMs": 5000,
+  "pageTimeoutMs": 35000,
+  "sessionLimitHours": 2,
+  "reloadMode": "goto",
+  "autoSelectModules": true,
+  "modulesToSelect": [
+    "LESEN",
+    "HÖREN",
+    "SCHREIBEN",
+    "SPRECHEN"
+  ],
+  "autoClickProceed": true,
+  "useCustomProxies": false,
+  "proxyFile": "ip.json"
+}

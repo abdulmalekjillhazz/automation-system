@@ -1,23 +1,36 @@
 {
   "browserChannel": "chrome",
-  "targetUrl": "http://localhost:3000",
+  "targetUrl": "https://www.goethe.de/ins/th/de/spr/prf/gzb2.cfm",
   "clickKeywords": [
+    "Module wählen",
+    "Zur Buchung",
+    "Buchen",
+    "Anmelden",
+    "Auswählen",
+    "Select modules",
     "Book Now",
     "Select Slot",
-    "Select modules",
     "Apply Now"
   ],
   "customSelector": "",
   "matchText": "",
+  "dateHint": "",
+  "formatHint": "",
   "workers": 2,
-  "pollIntervalMs": 5000,
-  "highDemandRetryMs": 10000,
+  "maxStandbyReserve": 1,
+  "pollIntervalMs": 8000,
+  "highDemandRetryMs": 12000,
   "pageTimeoutMs": 35000,
   "sessionLimitHours": 2,
+  "reloadMode": "goto",
+  "autoSelectModules": true,
+  "modulesToSelect": [
+    "LESEN",
+    "HÖREN",
+    "SCHREIBEN",
+    "SPRECHEN"
+  ],
+  "autoClickProceed": true,
   "useCustomProxies": false,
-  "proxyFile": "ip.json",
-  "requireAccessServer": true,
-  "accessServerUrl": "http://localhost:4000",
-  "accessKey": "BD-CLIENT-001",
-  "heartbeatIntervalMs": 120000
+  "proxyFile": "ip.json"
 }

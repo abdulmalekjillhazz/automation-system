@@ -1,14 +1,22 @@
 {
-  "name": "bd-booking-bot-client",
+  "name": "automated-booking-assistant",
   "version": "1.0.0",
-  "description": "Generic configurable browser monitoring & semi-automated booking assistant with remote kill-switch",
+  "description": "Generic configurable browser monitoring & semi-automated booking assistant",
   "type": "module",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "mock": "node mock-server.js"
+    "start:mock": "node src/index.js --config config.mock.json",
+    "mock": "node mock-server.js",
+    "mock:proxy": "node mock-proxy.js",
+    "build:exe": "node scripts/build-exe.mjs",
+    "build:portable": "node scripts/build-portable.mjs"
   },
   "dependencies": {
     "playwright-core": "^1.50.0"
+  },
+  "devDependencies": {
+    "@yao-pkg/pkg": "^6.26.3",
+    "esbuild": "^0.28.2"
   }
 }

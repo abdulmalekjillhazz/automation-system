@@ -1,4 +1,7 @@
 node_modules/
+build/
+dist/
+dist-portable/
 .env
 .env.*
 !.env.example

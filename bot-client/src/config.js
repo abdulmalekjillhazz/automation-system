@@ -3,7 +3,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger } from "./logger.js";
 
-const MODULE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const CURRENT_DIR =
+  typeof __dirname !== "undefined"
+    ? __dirname
+    : path.dirname(fileURLToPath(import.meta.url));
+const MODULE_ROOT = process.pkg
+  ? path.dirname(process.execPath)
+  : path.resolve(CURRENT_DIR, "..");
+const DEFAULT_MODULES = ["LESEN", "HÖREN", "SCHREIBEN", "SPRECHEN"];
 
 function parseProxyEntry(raw) {
   if (typeof raw !== "string" || !raw.trim()) return null;
@@ -32,12 +39,43 @@ function parseProxyEntry(raw) {
   return null;
 }
 
-async function resolveBaseDir(preferredDir) {
-  const candidates = [preferredDir, process.cwd(), MODULE_ROOT].filter(Boolean);
-  for (const dir of candidates) {
+export function getCliConfigArg(argv = process.argv.slice(2)) {
+  const idx = argv.indexOf("--config");
+  if (idx !== -1 && argv[idx + 1]) {
+    return argv[idx + 1];
+  }
+  return null;
+}
+
+async function resolveConfigPath(preferredPathOrDir) {
+  const customArg = preferredPathOrDir || getCliConfigArg();
+  if (customArg) {
+    const resolved = path.isAbsolute(customArg)
+      ? customArg
+      : path.resolve(process.cwd(), customArg);
     try {
-      await fs.access(path.join(dir, "config.json"));
-      return dir;
+      const stat = await fs.stat(resolved);
+      if (stat.isDirectory()) {
+        const inside = path.join(resolved, "config.json");
+        await fs.access(inside);
+        return { baseDir: resolved, configPath: inside };
+      }
+      return { baseDir: path.dirname(resolved), configPath: resolved };
+    } catch {
+      const fallback = path.resolve(MODULE_ROOT, customArg);
+      await fs.access(fallback);
+      return { baseDir: path.dirname(fallback), configPath: fallback };
+    }
+  }
+
+  const candidates = Array.from(
+    new Set([process.cwd(), path.dirname(process.execPath), CURRENT_DIR, MODULE_ROOT])
+  );
+  for (const dir of candidates) {
+    const candidatePath = path.join(dir, "config.json");
+    try {
+      await fs.access(candidatePath);
+      return { baseDir: dir, configPath: candidatePath };
     } catch {
       // try next candidate
     }
@@ -45,14 +83,14 @@ async function resolveBaseDir(preferredDir) {
   throw new Error(`config.json not found in ${process.cwd()} or ${MODULE_ROOT}`);
 }
 
-export async function loadConfig(preferredDir) {
-  const baseDir = await resolveBaseDir(preferredDir);
-  const configPath = path.join(baseDir, "config.json");
+export async function loadConfig(preferredPathOrDir) {
+  const { baseDir, configPath } = await resolveConfigPath(preferredPathOrDir);
   const rawConfig = await fs.readFile(configPath, "utf-8");
   const config = JSON.parse(rawConfig);
 
-  if (!config.targetUrl || typeof config.targetUrl !== "string") {
-    throw new Error('config.json: "targetUrl" is required.');
+  const targetUrl = (config.targetUrl || config.url || "").trim();
+  if (!targetUrl) {
+    throw new Error(`${path.basename(configPath)}: "targetUrl" is required.`);
   }
 
   const hasKeywords = Array.isArray(config.clickKeywords) && config.clickKeywords.length > 0;
@@ -60,16 +98,25 @@ export async function loadConfig(preferredDir) {
     typeof config.customSelector === "string" && config.customSelector.trim().length > 0;
   if (!hasKeywords && !hasSelector) {
     throw new Error(
-      'config.json: provide at least one item in "clickKeywords" or set "customSelector".'
+      `${path.basename(configPath)}: provide at least one item in "clickKeywords" or set "customSelector".`
     );
   }
 
   const workers = Math.max(1, Math.min(Number(config.workers) || 1, 10));
+  const maxStandbyReserve = Math.max(
+    1,
+    Math.min(Number(config.maxStandbyReserve) || 1, workers)
+  );
   const pollIntervalMs = Math.max(3000, Number(config.pollIntervalMs) || 5000);
   const highDemandRetryMs = Math.max(5000, Number(config.highDemandRetryMs) || 10000);
   const pageTimeoutMs = Math.max(10000, Number(config.pageTimeoutMs) || 35000);
   const sessionLimitHours = Math.max(0.1, Number(config.sessionLimitHours) || 2);
-  const heartbeatIntervalMs = Math.max(15000, Number(config.heartbeatIntervalMs) || 120000);
+  const reloadMode = config.reloadMode === "reload" ? "reload" : "goto";
+
+  const modulesToSelect =
+    Array.isArray(config.modulesToSelect) && config.modulesToSelect.length > 0
+      ? config.modulesToSelect.map((m) => String(m).trim()).filter(Boolean)
+      : DEFAULT_MODULES;
 
   let proxies = [];
   if (config.useCustomProxies) {
@@ -91,23 +138,28 @@ export async function loadConfig(preferredDir) {
 
   return {
     baseDir,
-    browserChannel: config.browserChannel || "chrome",
-    targetUrl: config.targetUrl.trim(),
+    configPath,
+    browserChannel: config.browserChannel || config.browser || "chrome",
+    targetUrl,
     clickKeywords: hasKeywords
       ? config.clickKeywords.map((k) => String(k).trim()).filter(Boolean)
       : [],
     customSelector: hasSelector ? config.customSelector.trim() : "",
     matchText: typeof config.matchText === "string" ? config.matchText.trim() : "",
+    dateHint: typeof config.dateHint === "string" ? config.dateHint.trim() : "",
+    formatHint: typeof config.formatHint === "string" ? config.formatHint.trim() : "",
     workers,
+    maxStandbyReserve,
     pollIntervalMs,
     highDemandRetryMs,
     pageTimeoutMs,
     sessionLimitHours,
+    reloadMode,
+    autoSelectModules: config.autoSelectModules !== false,
+    modulesToSelect,
+    autoClickProceed: config.autoClickProceed !== false,
+    headless: Boolean(config.headless),
     useCustomProxies: Boolean(config.useCustomProxies) && proxies.length > 0,
     proxies,
-    requireAccessServer: config.requireAccessServer !== false,
-    accessServerUrl: (config.accessServerUrl || "").replace(/\/+$/, ""),
-    accessKey: (config.accessKey || "").trim(),
-    heartbeatIntervalMs,
   };
 }
