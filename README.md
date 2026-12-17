@@ -40,6 +40,7 @@ npm run start:mock
      "127.0.0.1:8889:demo:demo123"
    ]
    ```
+   তারপর `npm run check:proxies` চালালে প্রতিটি প্রক্সির Exit IP ও `goethe.de` স্ট্যাটাস (`200 OK` / `403` / `FAIL`) আগে থেকেই যাচাই করা যাবে।
 4. `config.mock.json`-এ `"useCustomProxies": true` করো, তারপর **টার্মিনাল ৩**-এ `npm run start:mock` চালাও — টার্মিনাল ২-এ প্রতি চ্যানেলের রিকোয়েস্ট প্রক্সি দিয়ে যেতে দেখবে।
 
 ---

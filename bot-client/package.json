@@ -9,6 +9,7 @@
     "start:mock": "node src/index.js --config config.mock.json",
     "mock": "node mock-server.js",
     "mock:proxy": "node mock-proxy.js",
+    "check:proxies": "node scripts/check-proxies.mjs",
     "build:exe": "node scripts/build-exe.mjs",
     "build:portable": "node scripts/build-portable.mjs"
   },

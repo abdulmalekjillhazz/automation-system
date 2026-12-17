@@ -12,7 +12,7 @@ const MODULE_ROOT = process.pkg
   : path.resolve(CURRENT_DIR, "..");
 const DEFAULT_MODULES = ["LESEN", "HÖREN", "SCHREIBEN", "SPRECHEN"];
 
-function parseProxyEntry(raw) {
+export function parseProxyEntry(raw) {
   if (typeof raw !== "string" || !raw.trim()) return null;
   const trimmed = raw.trim();
 
@@ -21,7 +21,28 @@ function parseProxyEntry(raw) {
     trimmed.startsWith("https://") ||
     trimmed.startsWith("socks5://")
   ) {
-    return { server: trimmed };
+    try {
+      const u = new URL(trimmed);
+      const entry = { server: `${u.protocol}//${u.host}` };
+      if (u.username) entry.username = decodeURIComponent(u.username);
+      if (u.password) entry.password = decodeURIComponent(u.password);
+      return entry;
+    } catch {
+      return { server: trimmed };
+    }
+  }
+
+  // Handle user:pass@host:port without scheme
+  if (trimmed.includes("@")) {
+    try {
+      const u = new URL(`http://${trimmed}`);
+      const entry = { server: `http://${u.host}` };
+      if (u.username) entry.username = decodeURIComponent(u.username);
+      if (u.password) entry.password = decodeURIComponent(u.password);
+      return entry;
+    } catch {
+      return null;
+    }
   }
 
   const parts = trimmed.split(":");
@@ -163,6 +184,7 @@ export async function loadConfig(preferredPathOrDir) {
     autoClickProceed: Boolean(config.autoClickProceed),
     headless: Boolean(config.headless),
     useCustomProxies: Boolean(config.useCustomProxies) && proxies.length > 0,
+    proxyFile: config.proxyFile || "ip.json",
     proxies,
   };
 }
