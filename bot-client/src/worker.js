@@ -4,7 +4,9 @@ import { logger } from "./logger.js";
 
 /**
  * Pause execution for `ms` milliseconds.
- * Think of this like `await delay(5000)` before the bot checks the website again.
+ * Called by: `handleModuleSelectionPage()` and `runWorker()` (wait between page checks / backoffs).
+ * Inside: Creates a Promise that finishes after `setTimeout` triggers, letting `await sleep(ms)` pause
+ * this worker without blocking other parallel workers.
  */
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -12,8 +14,9 @@ function sleep(ms) {
 
 /**
  * Add a small random delay (0 to 1199 ms) on top of `baseMs`.
- * Why: Real humans don't refresh a page at exact robot-like 8.000s intervals;
- * random jitter makes polling look natural and helps avoid bot detection.
+ * Called by: `runWorker()` before sleeping on backoff or between poll checks.
+ * Inside: `Math.random() * 1200` picks a random decimal under 1200, `Math.floor(...)` turns it into
+ * a whole millisecond number, and adds it to `baseMs` so every worker refreshes at slightly different times.
  */
 function addJitter(baseMs) {
   const jitter = Math.floor(Math.random() * 1200);
@@ -21,8 +24,13 @@ function addJitter(baseMs) {
 }
 
 /**
- * Check whether a button or link on the page can actually be clicked right now.
- * Returns false if the element is hidden, disabled, or has aria-disabled="true".
+ * Check whether a button, link, or checkbox is visible and enabled right now.
+ * Called by: `findClickableTarget()` and `handleModuleSelectionPage()`.
+ * Inside:
+ * 1. `locator.isVisible()` asks Playwright if the element is actually drawn on screen (not hidden via CSS).
+ * 2. `locator.isDisabled()` checks if the HTML `disabled` attribute is present.
+ * 3. `locator.getAttribute("aria-disabled")` checks accessibility disabled state.
+ * `.catch(() => ...)` prevents crashes if the element disappears mid-check (returns safe fallback instead).
  */
 async function isElementClickable(locator) {
   const visible = await locator.isVisible().catch(() => false);
@@ -34,20 +42,26 @@ async function isElementClickable(locator) {
 }
 
 /**
- * Read the full text of the exam row or card that surrounds a button.
- * Why: A button only says "Select modules", while the date ("22.01.2027"),
- * city ("Bangkok"), and format ("Laptop" / "Papier") live in its parent row/card.
+ * Read the full text of the exam row or card surrounding a button.
+ * Called by: `matchesHints()` (which is called by `findClickableTarget()`).
+ * Inside:
+ * - `locator.evaluate((node) => ...)` sends this callback into the real Chrome webpage DOM so `node`
+ *   is the actual HTML button element on the page.
+ * - `node.closest(...)` walks upward in the HTML tree to find the enclosing `<tr>`, `<li>`, `.card`,
+ *   `.slot`, etc. (skipping bare `<div>` wrappers so we don't stop too early).
+ * - If no semantic container exists, the `for` loop walks up to 4 parent elements until it finds
+ *   parent text larger than the button's own label; last fallback is the whole `document.body.innerText`.
  */
 async function getContainerText(locator) {
   return locator
     .evaluate((node) => {
-      // First look for semantic row/card containers (skipping bare wrapper <div>s).
+      // First look for semantic row/card containers in the webpage DOM.
       const semantic = node.closest(
         'tr, li, article, section, .card, .slot, [class*="exam"], [class*="termin"], [class*="module"], [class*="row"], [class*="item"]'
       );
       if (semantic && semantic.innerText) return semantic.innerText;
 
-      // Fallback: walk up to 4 parent elements until we find surrounding text.
+      // Fallback: climb up to 4 parent tags to collect surrounding row text.
       let cur = node.parentElement;
       for (let depth = 0; depth < 4 && cur; depth++) {
         if (cur.innerText && cur.innerText.trim().length > (node.innerText || "").trim().length) {
@@ -61,9 +75,10 @@ async function getContainerText(locator) {
 }
 
 /**
- * Convert "/" or "-" date separators into "." (e.g. "25/11/2026" -> "25.11.2026").
- * Why: Goethe portals display dates like "25.11.2026", so users who type slashes
- * or dashes in config.json will still match cleanly.
+ * Convert "/" or "-" date separators into "." (e.g. "25/11/2026" or "25-11-2026" -> "25.11.2026").
+ * Called by: `matchesDateHint()`.
+ * Inside: Uses a regex matching 1-2 digits (`d`), separator (`/` or `-`), 1-2 digits (`mo`), and
+ * optional 2-4 digit year (`y`), then rebuilds the string using dots.
  */
 function normalizeDateSeparators(text) {
   return text.replace(/(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?/g, (_m, d, mo, y) =>
@@ -72,9 +87,12 @@ function normalizeDateSeparators(text) {
 }
 
 /**
- * Check whether the exam row matches `config.dateHint`.
- * - If `dateHint` is empty (""), ANY date matches (returns true).
- * - Supports comma/pipe separated dates like "25.11.2026, 07.12.2026" (OR logic).
+ * Check whether the exam row text matches `config.dateHint`.
+ * Called by: `matchesHints()`.
+ * Inside:
+ * 1. If `dateHint` is empty (`""`), returns `true` right away (accepts any date).
+ * 2. Splits `dateHint` on `,` or `|` into an array of date strings (e.g. `"25.11.2026, 07.12.2026"`).
+ * 3. `.some(...)` returns `true` if ANY listed date matches either raw text or dot-normalized text.
  */
 function matchesDateHint(containerText, dateHint) {
   if (!dateHint) return true;
@@ -95,8 +113,12 @@ function matchesDateHint(containerText, dateHint) {
 }
 
 /**
- * Verify that an exam row satisfies ALL active filters from config.json:
- * `matchText` (AND) `formatHint` (AND) `dateHint`.
+ * Verify that an exam row passes ALL filters configured in `config.json`.
+ * Called by: `findClickableTarget()` for each visible clickable button found.
+ * Inside:
+ * 1. Collects non-empty `matchText` and `formatHint` into `textHints`.
+ * 2. Reads the button's row text via `getContainerText(locator)` and lowercases it.
+ * 3. `.every(...)` ensures EVERY text hint is present in that row, then calls `matchesDateHint()`.
  */
 async function matchesHints(locator, config) {
   const textHints = [config.matchText, config.formatHint].filter(Boolean);
@@ -110,10 +132,16 @@ async function matchesHints(locator, config) {
 }
 
 /**
- * Search the current page for the first clickable target button/link.
- * 1. If `customSelector` is set in config.json, check matching CSS elements.
- * 2. Otherwise loop through `clickKeywords` (e.g. "Select modules", "Module wählen")
- *    and return the first visible, enabled button whose row passes `matchesHints()`.
+ * Find the first clickable slot button/link on the loaded webpage that matches config filters.
+ * Called by: `runWorker()` on every normal page load inside the monitoring loop.
+ * Inside:
+ * - Branch 1 (`config.customSelector` is set): Builds a Playwright locator for that CSS selector,
+ *   counts all matches (`candidates.count()`), loops `i = 0..count-1` using `candidates.nth(i)`,
+ *   and returns the first one passing `isElementClickable()` + `matchesHints()`.
+ * - Branch 2 (default `config.clickKeywords`): Loops through each keyword (e.g. `"Select modules"`),
+ *   queries matching `<button>`, `<a>`, `[role="button"]`, and `<input>` elements via Playwright's
+ *   `:has-text(...)` selector, and returns the first clickable element whose row matches hints.
+ * - Returns `null` if no open slot matched yet.
  */
 async function findClickableTarget(page, config) {
   if (config.customSelector) {
@@ -130,6 +158,7 @@ async function findClickableTarget(page, config) {
   }
 
   for (const keyword of config.clickKeywords) {
+    // Escape double quotes inside keyword so the Playwright selector string stays valid.
     const escaped = keyword.replace(/"/g, '\\"');
     const candidates = page.locator(
       `button:has-text("${escaped}"), a:has-text("${escaped}"), [role="button"]:has-text("${escaped}"), input[type="submit"][value*="${escaped}" i], input[type="button"][value*="${escaped}" i]`
@@ -149,13 +178,19 @@ async function findClickableTarget(page, config) {
 }
 
 /**
- * Inspect HTTP status, page URL, title, and body text to detect blockers/errors:
- * - `forbidden`: IP/WAF blocked (HTTP 403 or "Your request was forbidden")
- * - `rate_limit`: Too many requests (HTTP 429)
- * - `concurrent_booking`: Goethe error when two bookings overlap (/coe/wicket)
- * - `challenge`: Cloudflare / bot verification screen
- * - `auth`: Redirected to a login/SSO page
- * Returns null if the page looks normal.
+ * Inspect the current page's HTTP status, URL, title, and visible text to detect errors or pauses.
+ * Called by: `runWorker()` in two places:
+ *   1) Right after loading/reloading `targetUrl` (before searching for buttons)
+ *   2) Right after clicking a slot button (to verify the click didn't hit 403 or Wicket error)
+ * Inside:
+ * - Reads `page.url()`, `page.title()`, and the first 1500 chars of `body` text.
+ * - Checks conditions in priority order:
+ *   1. `forbidden` (HTTP 403 or "Your request was forbidden by the server")
+ *   2. `rate_limit` (HTTP 429 or "Too many requests")
+ *   3. `concurrent_booking` (Goethe `/coe/wicket` or "begonnene Buchungen" double-booking error)
+ *   4. `challenge` (Cloudflare / WAF "Just a moment" screen)
+ *   5. `auth` (redirected away from `targetHost` or to a `/login`, `auth.`, `sso.` URL)
+ * - Returns `{ type, detail }` on any match, or `null` when the page is healthy.
  */
 async function inspectPageState(page, targetUrl, httpStatus = 200) {
   const currentUrl = page.url().toLowerCase();
@@ -209,7 +244,7 @@ async function inspectPageState(page, targetUrl, httpStatus = 200) {
   return null;
 }
 
-// Maps German and English exam module names so config works on both /de/ and /en/ pages.
+// Maps German module names to English equivalents so matching works on both /de/ and /en/ pages.
 const MODULE_ALIASES = {
   LESEN: ["lesen", "reading"],
   "HÖREN": ["hören", "hoeren", "listening"],
@@ -218,7 +253,10 @@ const MODULE_ALIASES = {
 };
 
 /**
- * Check if a checkbox's label text matches any module listed in `requestedModules`.
+ * Check if a checkbox's label text corresponds to one of `requestedModules`.
+ * Called by: `handleModuleSelectionPage()`.
+ * Inside: Looks up known German/English aliases for each requested module and returns `true`
+ * if any alias substring appears inside `labelText`.
  */
 function matchesRequestedModule(labelText, requestedModules) {
   const normalized = labelText.toLowerCase();
@@ -230,11 +268,15 @@ function matchesRequestedModule(labelText, requestedModules) {
 }
 
 /**
- * Optional step on Goethe's `/coe/options` (SELECTION) page:
- * - If `autoSelectModules` is false (default), returns immediately so the user
- *   can choose Reading/Listening/Writing/Speaking manually in Chrome.
- * - If `autoSelectModules` is true, ticks matching checkboxes and (if `autoClickProceed`
- *   is also true) clicks "WEITER >>" / "CONTINUE >>".
+ * Handle Goethe's `/coe/options` (Module Selection) page after clicking a slot.
+ * Called by: `runWorker()` right after a slot click succeeds without 403/Wicket errors.
+ * Inside:
+ * 1. Checks URL (`/coe/options`) or page text to confirm we landed on the module selection screen.
+ * 2. If `config.autoSelectModules` is `false` (default), exits immediately with `{ handled: false }`
+ *    so the human user can manually pick Reading/Listening/Writing/Speaking in Chrome.
+ * 3. If `config.autoSelectModules` is `true`, loops over all `input[type="checkbox"]` elements,
+ *    reads each checkbox's label via `.evaluate(...)`, ticks unchecked matching boxes (`box.check()`),
+ *    and if `config.autoClickProceed` is also `true`, clicks `WEITER >>` / `Continue` to move forward.
  */
 async function handleModuleSelectionPage(page, config, workerId) {
   const url = page.url().toLowerCase();
@@ -258,6 +300,7 @@ async function handleModuleSelectionPage(page, config, workerId) {
     const box = checkboxes.nth(i);
     if (!(await isElementClickable(box))) continue;
 
+    // Grab surrounding row/label text inside the browser DOM to see which module this checkbox is for.
     const rowText = await box
       .evaluate((node) => {
         const container = node.closest("tr, li, label, .row, .module, section, div") || node.parentElement;
@@ -280,7 +323,7 @@ async function handleModuleSelectionPage(page, config, workerId) {
   }
 
   if (config.autoClickProceed && selected.length > 0) {
-    await sleep(400);
+    await sleep(400); // Allow dynamic total price / button state to settle before clicking.
     const proceedBtn = page
       .locator(
         'button:has-text("WEITER"), a:has-text("WEITER"), input[type="submit"][value*="WEITER" i], button:has-text("Continue"), a:has-text("Continue"), button:has-text("Next")'
@@ -300,8 +343,10 @@ async function handleModuleSelectionPage(page, config, workerId) {
 }
 
 /**
- * Detect whether a thrown Playwright error was caused by a dead/broken proxy or network drop,
- * so the worker knows it should rotate to a fresh proxy instead of just waiting.
+ * Check whether an error message thrown by `page.goto` / `page.reload` is a proxy/network failure.
+ * Called by: `runWorker()` inside the `catch (err)` block of the monitoring loop.
+ * Inside: Looks for Chromium proxy/connection error codes (`err_proxy`, `err_tunnel`, `net::err_...`)
+ * so `runWorker()` knows to switch to another proxy immediately.
  */
 function isProxyFailureMessage(message = "") {
   const lower = message.toLowerCase();
@@ -316,11 +361,17 @@ function isProxyFailureMessage(message = "") {
 }
 
 /**
- * Launch a persistent Google Chrome browser window for a worker channel.
- * - Uses `user_data_multi/profile_<workerId>` so cookies/logins persist across runs.
- * - Attaches the assigned proxy (if any) and sets anti-automation flags.
- * - Tracks `state.rotating` so intentional closes during proxy rotation do NOT
- *   fool the app into thinking the user manually closed Chrome.
+ * Launch a new full Google Chrome window with a persistent profile folder and optional proxy.
+ * Called by: `runWorker()` at startup AND inside `rotateProxyAndBrowser()` whenever rotating proxies.
+ * Inside:
+ * 1. Builds Chrome launch arguments (`--disable-blink-features=AutomationControlled`, `--no-first-run`,
+ *    plus `--proxy-bypass-list=<-loopback>` when testing a proxy against `localhost`/`127.0.0.1`).
+ * 2. Calls Playwright's `chromium.launchPersistentContext(profileDir, launchOptions)` which opens a real
+ *    Chrome window saving cookies/logins inside `user_data_multi/profile_<workerId>`.
+ * 3. Registers the `context` inside the shared `activeContexts` Set (used by `shutdown()` in `index.js`).
+ * 4. Attaches `context.on("close", ...)` listener: if `state.rotating` is false (meaning the user
+ *    closed the Chrome window manually), sets `state.closedByUser = true` and notifies `index.js`.
+ * 5. Grabs the first open tab (`existingPages[0]`) and closes any extra leftover blank tabs.
  */
 async function openWorkerBrowser({ workerId, config, proxy, activeContexts, onUserClosed }) {
   const profileDir = path.join(config.baseDir, "user_data_multi", `profile_${workerId}`);
@@ -331,15 +382,15 @@ async function openWorkerBrowser({ workerId, config, proxy, activeContexts, onUs
   ];
   const targetHost = new URL(config.targetUrl).hostname.toLowerCase();
   if (proxy && (targetHost === "localhost" || targetHost === "127.0.0.1")) {
-    // By default Chrome bypasses proxies for localhost; this enables local mock-proxy testing.
+    // By default Chromium skips proxies for localhost; this flag routes localhost traffic through the proxy too.
     launchArgs.push("--proxy-bypass-list=<-loopback>");
   }
 
   const launchOptions = {
     headless: config.headless,
     channel: config.browserChannel,
-    viewport: null,
-    ignoreDefaultArgs: ["--enable-automation"],
+    viewport: null, // Lets the Chrome window resize naturally instead of locking a fixed viewport.
+    ignoreDefaultArgs: ["--enable-automation"], // Removes Chrome's "controlled by automated software" banner.
     args: launchArgs,
   };
 
@@ -354,12 +405,12 @@ async function openWorkerBrowser({ workerId, config, proxy, activeContexts, onUs
 
   context.on("close", () => {
     activeContexts.delete(context);
-    if (state.rotating) return; // Ignore closes triggered intentionally by proxy rotation.
+    if (state.rotating) return; // Ignore close event if we closed Chrome ourselves to swap proxies.
     state.closedByUser = true;
     if (onUserClosed) onUserClosed(workerId);
   });
 
-  // Reuse the first tab and close any leftover blank tabs from previous sessions.
+  // Reuse the first tab and close any extra tabs restored from a previous Chrome session.
   const existingPages = context.pages();
   state.page = existingPages[0] || (await context.newPage());
   for (let i = 1; i < existingPages.length; i++) {
@@ -369,15 +420,17 @@ async function openWorkerBrowser({ workerId, config, proxy, activeContexts, onUs
 }
 
 /**
- * Main worker loop for one channel (Channel 1, Channel 2, ...).
- * Lifecycle:
- * 1. Opens a full Chrome window (with its assigned proxy if enabled).
- * 2. Repeatedly loads `targetUrl` and inspects the page for blocks, login prompts, or open slots.
- * 3. Rotates to a fresh proxy in a brand new full Chrome window when blocked (403/429/proxy error)
- *    or after `rotateProxyEveryPolls` checks.
- * 4. When an open slot matches, acquires the shared `coordinator` lock so only `maxStandbyReserve`
- *    windows proceed, clicks the button, verifies no post-click error occurred, and hands over
- *    the Chrome window to the user.
+ * Main exported entry point for each worker channel (`Channel 1`, `Channel 2`, ...).
+ * Called by: `main()` in `src/index.js` once per configured worker (`1..config.workers`) via `Promise.allSettled`.
+ * Parameters come from `src/index.js`:
+ * - `workerId`: Channel number (`1`, `2`, ...)
+ * - `config`: Parsed settings object returned by `loadConfig()` in `src/config.js`
+ * - `proxy`: Initial `{ server, username, password }` object from `proxyPool.acquireInitial(i)` (or `null`)
+ * - `proxyPool`: Shared proxy manager from `createProxyPool()` in `src/index.js`
+ * - `activeContexts`: Shared `Set` in `src/index.js` tracking all open Chrome windows
+ * - `isShuttingDown`: Callback returning `true` if `Ctrl+C` / `shutdown()` in `src/index.js` was triggered
+ * - `coordinator`: Shared lock manager from `createReservationCoordinator()` in `src/index.js`
+ * - `onContextClosed`: Callback in `src/index.js` notified if the user closes Chrome manually
  */
 export async function runWorker({
   workerId,
@@ -392,7 +445,7 @@ export async function runWorker({
   let currentProxy = proxy;
   let browserState;
 
-  // Step 1: Launch initial Chrome browser for this channel.
+  // Step 1: Open the initial Chrome window for this channel.
   try {
     browserState = await openWorkerBrowser({
       workerId,
@@ -410,15 +463,18 @@ export async function runWorker({
     return;
   }
 
-  let backoffStep = 0;
-  let hasLoadedOnce = false;
-  let authNoticePrinted = false;
-  let pollsOnCurrentProxy = 0;
+  let backoffStep = 0; // Increases wait duration (1x, 2x, 4x, ...) on repeated errors.
+  let hasLoadedOnce = false; // Used when `reloadMode === "reload"` to do `goto` once then `reload`.
+  let authNoticePrinted = false; // Ensures login-pause warning prints once instead of spamming every 4s.
+  let pollsOnCurrentProxy = 0; // Counts checks done on `currentProxy` for scheduled IP rotation.
 
   /**
-   * Close the current Chrome window and open a brand new full Chrome window
-   * using the next available proxy from `proxyPool`.
-   * Note: Playwright cannot swap proxies inside an already-open browser context.
+   * Close the current Chrome window and launch a brand new full Chrome window using the next proxy.
+   * Called by: `runWorker()` loop on (a) 403/429 block, (b) proxy/network error, or (c) `rotateProxyEveryPolls`.
+   * Inside:
+   * 1. Asks `proxyPool.rotate(...)` in `src/index.js` for the next proxy (putting the old one on cooldown if `markBlocked` is true).
+   * 2. Sets `browserState.rotating = true` before calling `context.close()`, waits 350ms for Windows file locks to release,
+   *    resets per-proxy counters (`hasLoadedOnce`, `backoffStep`, `pollsOnCurrentProxy`), and opens a fresh Chrome window.
    */
   async function rotateProxyAndBrowser(reason, { markBlocked = true } = {}) {
     if (!proxyPool || !proxyPool.hasMultiple()) return false;
@@ -436,7 +492,7 @@ export async function runWorker({
 
     browserState.rotating = true;
     await browserState.context.close().catch(() => {});
-    await sleep(350); // Brief pause so Windows releases the Chrome profile lock cleanly.
+    await sleep(350);
 
     currentProxy = nextProxy;
     hasLoadedOnce = false;
@@ -458,11 +514,11 @@ export async function runWorker({
     `Started monitoring ${config.targetUrl} (${currentProxy ? `proxy: ${currentProxy.server}` : "direct connection"})`
   );
 
-  // Step 2: Monitoring loop — runs until shutdown, user closes Chrome, or reservation quota fills.
+  // Step 2: Continuous monitoring loop — stops on app shutdown, manual browser close, or full reservation quota.
   while (!isShuttingDown() && !browserState.closedByUser && !coordinator.isQuotaFull()) {
     const { context, page } = browserState;
     try {
-      // Load the target page (either fresh navigation or reload if `reloadMode === "reload"`).
+      // Navigate to `targetUrl` (or refresh in-place if `reloadMode === "reload"` and already loaded once).
       const response =
         !hasLoadedOnce || config.reloadMode === "goto"
           ? await page.goto(config.targetUrl, {
@@ -478,13 +534,12 @@ export async function runWorker({
       const status = response ? response.status() : 0;
       const issue = await inspectPageState(page, config.targetUrl, status);
 
-      // Step 2a: Handle server blocks (403, 429, or Goethe Wicket conflict).
+      // Step 2a: If blocked (403/429) or Goethe Wicket conflict, rotate proxy if possible or back off exponentially.
       if (issue && (issue.type === "forbidden" || issue.type === "rate_limit" || issue.type === "concurrent_booking")) {
         if ((issue.type === "forbidden" || issue.type === "rate_limit") && (await rotateProxyAndBrowser(issue.detail))) {
           await sleep(1000);
           continue;
         }
-        // If no alternate proxy is available, wait longer each consecutive failure (exponential backoff).
         backoffStep = Math.min(backoffStep + 1, 5);
         const waitMs = addJitter(config.highDemandRetryMs * Math.pow(2, backoffStep - 1));
         logger.channel(
@@ -495,7 +550,7 @@ export async function runWorker({
         continue;
       }
 
-      // Step 2b: Pause polling if the user needs to log in or solve a challenge manually.
+      // Step 2b: If redirected to login or Cloudflare challenge, pause polling until user completes it in Chrome.
       if (issue && (issue.type === "auth" || issue.type === "challenge")) {
         if (!authNoticePrinted) {
           logger.warn(
@@ -507,13 +562,14 @@ export async function runWorker({
         continue;
       }
 
+      // Page is healthy; reset error counters.
       backoffStep = 0;
       authNoticePrinted = false;
 
-      // Step 3: Look for an open slot button matching config filters.
+      // Step 3: Search the page for a matching open-slot button.
       const targetButton = await findClickableTarget(page, config);
       if (targetButton) {
-        // Acquire reservation lock so multiple workers don't open duplicate bookings at once.
+        // Ask `coordinator` in `src/index.js` for permission so multiple workers don't double-book at once.
         if (!coordinator.tryAcquire(workerId)) {
           logger.channel(
             workerId,
@@ -526,7 +582,8 @@ export async function runWorker({
         logger.channel(workerId, "OPEN SLOT FOUND! Clicking target button...");
         await targetButton.scrollIntoViewIfNeeded().catch(() => {});
 
-        // Race popup tab vs same-tab navigation so we detect whichever the website triggers.
+        // Start listening for EITHER a new popup tab OR a same-tab navigation before clicking,
+        // then `Promise.race` resolves immediately with whichever happens first.
         let clickOutcome = null;
         try {
           const popupPromise = context
@@ -541,7 +598,7 @@ export async function runWorker({
           await targetButton.click({ timeout: 10000 });
           clickOutcome = await Promise.race([popupPromise, navPromise]);
         } catch (clickErr) {
-          coordinator.release(workerId);
+          coordinator.release(workerId); // Free lock if the click itself threw an error.
           throw clickErr;
         }
 
@@ -551,7 +608,7 @@ export async function runWorker({
           .waitForLoadState("domcontentloaded", { timeout: config.pageTimeoutMs })
           .catch(() => {});
 
-        // Check if clicking the slot landed on a 403 Forbidden or Wicket error page.
+        // Inspect the page we landed on after clicking (Goethe sometimes returns 403 or Wicket error on /coe/entry).
         const postClickStatus = clickOutcome?.kind === "nav" && clickOutcome.response ? clickOutcome.response.status() : 200;
         const postClickIssue = await inspectPageState(activePage, config.targetUrl, postClickStatus);
 
@@ -561,8 +618,7 @@ export async function runWorker({
             postClickIssue.type === "rate_limit" ||
             postClickIssue.type === "concurrent_booking")
         ) {
-          // Release lock so another standby worker (or this worker on retry) can try again.
-          coordinator.release(workerId);
+          coordinator.release(workerId); // Release lock so another worker (or retry) can try.
           if (popupPage) await popupPage.close().catch(() => {});
           if (
             (postClickIssue.type === "forbidden" || postClickIssue.type === "rate_limit") &&
@@ -582,11 +638,11 @@ export async function runWorker({
           continue;
         }
 
-        // Step 4: Optionally handle module checkboxes, then confirm reservation & hand over to user.
+        // Step 4: Optionally tick/submit modules (disabled by default), mark slot confirmed, and hand over Chrome.
         const moduleInfo = await handleModuleSelectionPage(activePage, config, workerId);
         coordinator.confirm(workerId);
 
-        process.stdout.write("\x07"); // Terminal beep to alert the user.
+        process.stdout.write("\x07"); // Plays system terminal beep sound.
         const handoverLabel =
           !config.autoClickProceed || !moduleInfo.handled
             ? "Module selection / booking page is ready"
@@ -594,10 +650,10 @@ export async function runWorker({
         logger.success(
           `[Channel ${workerId}] ${handoverLabel} (${activePage.url()}). Select your modules / complete details manually in this Chrome window!`
         );
-        return;
+        return; // Exit `runWorker` while leaving this winning Chrome window open for the user.
       }
 
-      // Step 5: No open slot yet — check if it's time for scheduled IP rotation, otherwise sleep & retry.
+      // Step 5: No open slot yet — increment poll counter and rotate IP if `rotateProxyEveryPolls` is reached.
       const activeFilters = [config.matchText, config.dateHint, config.formatHint].filter(Boolean);
       pollsOnCurrentProxy += 1;
 
@@ -629,6 +685,7 @@ export async function runWorker({
       await sleep(addJitter(config.pollIntervalMs));
     } catch (err) {
       if (isShuttingDown() || browserState.closedByUser || coordinator.isQuotaFull()) break;
+      // Rotate immediately if the error was caused by a dead proxy/tunnel.
       if (isProxyFailureMessage(err.message) && (await rotateProxyAndBrowser("Proxy/network error"))) {
         await sleep(1000);
         continue;
@@ -642,7 +699,7 @@ export async function runWorker({
     }
   }
 
-  // Step 6: Cleanup — close unconfirmed standby browsers only if `closeOtherBrowsersOnMatch` is true.
+  // Step 6: Loop ended because quota filled (`!hasConfirmed`) — close browser only if `closeOtherBrowsersOnMatch` is true.
   if (
     config.closeOtherBrowsersOnMatch &&
     coordinator.isQuotaFull() &&
