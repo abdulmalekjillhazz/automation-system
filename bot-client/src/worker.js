@@ -253,7 +253,11 @@ function isProxyFailureMessage(message = "") {
 
 async function openWorkerBrowser({ workerId, config, proxy, activeContexts, onUserClosed }) {
   const profileDir = path.join(config.baseDir, "user_data_multi", `profile_${workerId}`);
-  const launchArgs = ["--disable-blink-features=AutomationControlled"];
+  const launchArgs = [
+    "--disable-blink-features=AutomationControlled",
+    "--no-first-run",
+    "--no-default-browser-check",
+  ];
   const targetHost = new URL(config.targetUrl).hostname.toLowerCase();
   if (proxy && (targetHost === "localhost" || targetHost === "127.0.0.1")) {
     // Allow local proxy testing against localhost/127.0.0.1 targets
@@ -284,7 +288,11 @@ async function openWorkerBrowser({ workerId, config, proxy, activeContexts, onUs
     if (onUserClosed) onUserClosed(workerId);
   });
 
-  state.page = context.pages()[0] || (await context.newPage());
+  const existingPages = context.pages();
+  state.page = existingPages[0] || (await context.newPage());
+  for (let i = 1; i < existingPages.length; i++) {
+    await existingPages[i].close().catch(() => {});
+  }
   return state;
 }
 
@@ -321,16 +329,20 @@ export async function runWorker({
   let backoffStep = 0;
   let hasLoadedOnce = false;
   let authNoticePrinted = false;
+  let pollsOnCurrentProxy = 0;
 
-  async function rotateProxyAndBrowser(reason) {
+  async function rotateProxyAndBrowser(reason, { markBlocked = true } = {}) {
     if (!proxyPool || !proxyPool.hasMultiple()) return false;
-    const nextProxy = proxyPool.rotate(currentProxy, workerId);
-    if (!nextProxy || nextProxy.server === currentProxy?.server && nextProxy.username === currentProxy?.username) {
+    const nextProxy = proxyPool.rotate(currentProxy, workerId, { markBlocked });
+    if (
+      !nextProxy ||
+      (nextProxy.server === currentProxy?.server && nextProxy.username === currentProxy?.username)
+    ) {
       return false;
     }
 
     logger.warn(
-      `[Channel ${workerId}] ${reason} on ${currentProxy?.server || "direct"} -> switching to proxy ${nextProxy.server} in a fresh browser window...`
+      `[Channel ${workerId}] ${reason} on ${currentProxy?.server || "direct"} -> opening new full browser with proxy ${nextProxy.server}...`
     );
 
     browserState.rotating = true;
@@ -340,6 +352,7 @@ export async function runWorker({
     currentProxy = nextProxy;
     hasLoadedOnce = false;
     backoffStep = 0;
+    pollsOnCurrentProxy = 0;
 
     browserState = await openWorkerBrowser({
       workerId,
@@ -470,20 +483,45 @@ export async function runWorker({
           continue;
         }
 
-        await handleModuleSelectionPage(activePage, config, workerId);
+        const moduleInfo = await handleModuleSelectionPage(activePage, config, workerId);
         coordinator.confirm(workerId);
 
         process.stdout.write("\x07");
+        const handoverLabel =
+          !config.autoClickProceed || !moduleInfo.handled
+            ? "Module selection / booking page is ready"
+            : "Booking page is ready";
         logger.success(
-          `[Channel ${workerId}] Booking page is ready (${activePage.url()}). Complete your details manually in this Chrome window!`
+          `[Channel ${workerId}] ${handoverLabel} (${activePage.url()}). Select your modules / complete details manually in this Chrome window!`
         );
         return;
       }
 
       const activeFilters = [config.matchText, config.dateHint, config.formatHint].filter(Boolean);
+      pollsOnCurrentProxy += 1;
+
+      if (
+        config.rotateProxyEveryPolls > 0 &&
+        pollsOnCurrentProxy >= config.rotateProxyEveryPolls &&
+        proxyPool?.hasMultiple()
+      ) {
+        const rotated = await rotateProxyAndBrowser(
+          `Scheduled IP rotation after ${pollsOnCurrentProxy} checks`,
+          { markBlocked: false }
+        );
+        if (rotated) {
+          await sleep(1000);
+          continue;
+        }
+      }
+
       logger.channel(
         workerId,
-        `No open slot matched (${activeFilters.join(" | ") || "any"}). Re-checking in ${Math.round(
+        `No open slot matched (${activeFilters.join(" | ") || "any"}) [check ${pollsOnCurrentProxy}${
+          config.rotateProxyEveryPolls > 0 && proxyPool?.hasMultiple()
+            ? `/${config.rotateProxyEveryPolls}`
+            : ""
+        }${currentProxy ? ` via ${currentProxy.server}` : ""}]. Re-checking in ${Math.round(
           config.pollIntervalMs / 1000
         )}s...`
       );
@@ -504,6 +542,7 @@ export async function runWorker({
   }
 
   if (
+    config.closeOtherBrowsersOnMatch &&
     coordinator.isQuotaFull() &&
     !coordinator.hasConfirmed(workerId) &&
     browserState.context &&

@@ -112,6 +112,7 @@ export async function loadConfig(preferredPathOrDir) {
   const pageTimeoutMs = Math.max(10000, Number(config.pageTimeoutMs) || 35000);
   const sessionLimitHours = Math.max(0.1, Number(config.sessionLimitHours) || 2);
   const reloadMode = config.reloadMode === "reload" ? "reload" : "goto";
+  const rotateProxyEveryPolls = Math.max(0, Math.floor(Number(config.rotateProxyEveryPolls) || 0));
 
   const modulesToSelect =
     Array.isArray(config.modulesToSelect) && config.modulesToSelect.length > 0
@@ -155,9 +156,11 @@ export async function loadConfig(preferredPathOrDir) {
     pageTimeoutMs,
     sessionLimitHours,
     reloadMode,
-    autoSelectModules: config.autoSelectModules !== false,
+    rotateProxyEveryPolls,
+    closeOtherBrowsersOnMatch: Boolean(config.closeOtherBrowsersOnMatch),
+    autoSelectModules: Boolean(config.autoSelectModules),
     modulesToSelect,
-    autoClickProceed: config.autoClickProceed !== false,
+    autoClickProceed: Boolean(config.autoClickProceed),
     headless: Boolean(config.headless),
     useCustomProxies: Boolean(config.useCustomProxies) && proxies.length > 0,
     proxies,

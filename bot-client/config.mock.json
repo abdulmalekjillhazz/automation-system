@@ -2,8 +2,8 @@
   "browserChannel": "chrome",
   "targetUrl": "http://localhost:3000",
   "clickKeywords": [
-    "Module wählen",
     "Select modules",
+    "Module wählen",
     "Book Now",
     "Select Slot",
     "Apply Now"
@@ -19,14 +19,16 @@
   "pageTimeoutMs": 35000,
   "sessionLimitHours": 2,
   "reloadMode": "goto",
-  "autoSelectModules": true,
+  "rotateProxyEveryPolls": 3,
+  "closeOtherBrowsersOnMatch": false,
+  "autoSelectModules": false,
   "modulesToSelect": [
     "LESEN",
     "HÖREN",
     "SCHREIBEN",
     "SPRECHEN"
   ],
-  "autoClickProceed": true,
+  "autoClickProceed": false,
   "useCustomProxies": false,
   "proxyFile": "ip.json"
 }

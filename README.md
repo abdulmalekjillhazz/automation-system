@@ -12,7 +12,7 @@ npm install
 ```
 
 ### লাইভ/টার্গেট সাইটে চালানো (`config.json`)
-ডিফল্টভাবে `bot-client/config.json` Goethe-Institut Thailand B2 (`https://www.goethe.de/ins/th/de/spr/prf/gzb2.cfm`)-এর জন্য কনফিগার করা আছে:
+ডিফল্টভাবে `bot-client/config.json` Goethe-Institut Thailand B2 ইংরেজি ভার্সনের (`https://www.goethe.de/ins/th/en/spr/prf/gzb2.cfm`) জন্য কনফিগার করা আছে:
 ```bash
 npm start
 ```
@@ -56,9 +56,11 @@ npm run start:mock
 | `formatHint` | পরীক্ষার ধরন ফিল্টার (যেমন `"Papier"` বা `"Laptop"`) |
 | `workers` | সমান্তরাল ব্রাউজার চ্যানেল সংখ্যা |
 | `maxStandbyReserve` | সর্বোচ্চ কয়টি রিজার্ভ উইন্ডো খোলা রাখবে (ডিফল্ট `1` — একাধিক বুকিং ব্লক এড়াতে) |
-| `autoSelectModules` | `true` হলে `/coe/options` পেজে অটোমেটিক মডিউল চেকবক্স সিলেক্ট করবে |
-| `modulesToSelect` | যেসব মডিউল সিলেক্ট করবে (`["LESEN", "HÖREN", "SCHREIBEN", "SPRECHEN"]`) |
-| `autoClickProceed` | `true` হলে মডিউল সিলেক্টের পর `WEITER >>` ক্লিক করে পরের ধাপে যাবে |
+| `rotateProxyEveryPolls` | কয়টি চেক পরপর নতুন প্রক্সি দিয়ে নতুন ফুল ব্রাউজার খুলবে (ডিফল্ট `5`; `0` দিলে শুধু ব্লক হলেই রোটেশন হবে) |
+| `closeOtherBrowsersOnMatch` | `false` হলে স্লট পাওয়ার পর অন্য চ্যানেলের উইন্ডো খোলাই থাকবে (শুধু পোলিং থামবে); `true` হলে বন্ধ হবে |
+| `autoSelectModules` | `false` হলে `READING / LISTENING / WRITING / SPEAKING` পেজে গিয়ে অটোমেশন থেমে যাবে |
+| `modulesToSelect` | `autoSelectModules: true` হলে যেসব মডিউল সিলেক্ট করবে (`["LESEN", "HÖREN", "SCHREIBEN", "SPRECHEN"]`) |
+| `autoClickProceed` | `false` হলে মডিউল সিলেকশন পেজে থামবে; `true` হলে `WEITER >>` / `CONTINUE >>` ক্লিক করে পরের ধাপে যাবে |
 | `reloadMode` | `"goto"` (পূর্ণ পেজ লোড) অথবা `"reload"` (লগইন/ফিল্টার স্টেট ধরে রিলোড) |
 | `useCustomProxies` | `false` (`ip.json`-এ `host:port:user:pass` বসিয়ে `true` করা যাবে) |
 

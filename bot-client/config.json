@@ -1,13 +1,13 @@
 {
   "browserChannel": "chrome",
-  "targetUrl": "https://www.goethe.de/ins/th/de/spr/prf/gzb2.cfm",
+  "targetUrl": "https://www.goethe.de/ins/th/en/spr/prf/gzb2.cfm",
   "clickKeywords": [
+    "Select modules",
     "Module wählen",
     "Zur Buchung",
     "Buchen",
     "Anmelden",
     "Auswählen",
-    "Select modules",
     "Book Now",
     "Select Slot",
     "Apply Now"
@@ -23,14 +23,16 @@
   "pageTimeoutMs": 35000,
   "sessionLimitHours": 2,
   "reloadMode": "goto",
-  "autoSelectModules": true,
+  "rotateProxyEveryPolls": 5,
+  "closeOtherBrowsersOnMatch": false,
+  "autoSelectModules": false,
   "modulesToSelect": [
     "LESEN",
     "HÖREN",
     "SCHREIBEN",
     "SPRECHEN"
   ],
-  "autoClickProceed": true,
+  "autoClickProceed": false,
   "useCustomProxies": false,
   "proxyFile": "ip.json"
 }

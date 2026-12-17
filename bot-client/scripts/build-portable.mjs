@@ -6,8 +6,19 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PORTABLE_DIR = path.join(ROOT, "dist-portable");
 const APP_DIR = path.join(PORTABLE_DIR, "app");
 
+async function copyIfNotLocked(src, dest) {
+  try {
+    await fs.copyFile(src, dest);
+  } catch (err) {
+    if (err.code === "EBUSY" || err.code === "EPERM") {
+      console.warn(`Skipped locked file (${path.basename(dest)}): close running instance to refresh.`);
+      return;
+    }
+    throw err;
+  }
+}
+
 async function main() {
-  await fs.rm(PORTABLE_DIR, { recursive: true, force: true });
   await fs.mkdir(APP_DIR, { recursive: true });
 
   console.log("1/4 Bundling source with esbuild...");
@@ -24,10 +35,10 @@ async function main() {
     minify: true,
   });
 
-  console.log("2/4 Copying signed node.exe runtime...");
-  await fs.copyFile(process.execPath, path.join(PORTABLE_DIR, "node.exe"));
+  console.log("2/4 Ensuring signed node.exe runtime...");
+  await copyIfNotLocked(process.execPath, path.join(PORTABLE_DIR, "node.exe"));
 
-  console.log("3/4 Copying playwright-core runtime...");
+  console.log("3/4 Syncing playwright-core runtime...");
   await fs.cp(
     path.join(ROOT, "node_modules", "playwright-core"),
     path.join(PORTABLE_DIR, "node_modules", "playwright-core"),

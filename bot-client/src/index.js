@@ -88,11 +88,11 @@ export function createProxyPool(proxies = [], cooldownMs = 60000) {
       inUse.set(workerId, keyOf(proxy));
       return proxy;
     },
-    rotate(currentProxy, workerId) {
+    rotate(currentProxy, workerId, { markBlocked = true } = {}) {
       if (proxies.length <= 1) return currentProxy;
 
       const curKey = keyOf(currentProxy);
-      if (curKey) {
+      if (markBlocked && curKey) {
         blockedUntil.set(curKey, Date.now() + cooldownMs);
       }
 
@@ -103,15 +103,22 @@ export function createProxyPool(proxies = [], cooldownMs = 60000) {
           .map(([, k]) => k)
       );
 
+      const curIndex = proxies.findIndex((p) => keyOf(p) === curKey);
+      const startIndex = curIndex >= 0 ? curIndex + 1 : 0;
+      const ordered = [];
+      for (let offset = 0; offset < proxies.length; offset++) {
+        ordered.push(proxies[(startIndex + offset) % proxies.length]);
+      }
+
       // Prefer a proxy that is neither blocked nor currently used by another worker
-      let candidate = proxies.find((p) => {
+      let candidate = ordered.find((p) => {
         const k = keyOf(p);
         return k !== curKey && !usedByOthers.has(k) && (blockedUntil.get(k) || 0) <= now;
       });
 
       // Fallback: any unblocked proxy other than the current one
       if (!candidate) {
-        candidate = proxies.find((p) => {
+        candidate = ordered.find((p) => {
           const k = keyOf(p);
           return k !== curKey && (blockedUntil.get(k) || 0) <= now;
         });
@@ -119,7 +126,7 @@ export function createProxyPool(proxies = [], cooldownMs = 60000) {
 
       // Final fallback: proxy whose cooldown expires soonest (excluding current)
       if (!candidate) {
-        candidate = proxies
+        candidate = ordered
           .filter((p) => keyOf(p) !== curKey)
           .sort((a, b) => (blockedUntil.get(keyOf(a)) || 0) - (blockedUntil.get(keyOf(b)) || 0))[0];
       }
@@ -156,13 +163,19 @@ async function main() {
   console.log(` Match Filter    : ${filters.join(" + ") || "(Any available slot)"}`);
   console.log(` Active Channels : ${workerCount} parallel worker(s)`);
   console.log(` Max Standby Win : ${config.maxStandbyReserve} window(s)`);
-  console.log(` Auto Modules    : ${config.autoSelectModules ? config.modulesToSelect.join(", ") : "Off"}`);
+  console.log(
+    ` Auto Modules    : ${
+      config.autoSelectModules
+        ? `${config.modulesToSelect.join(", ")}${config.autoClickProceed ? " + Auto Continue" : ""}`
+        : "Off (stops at Module Selection page)"
+    }`
+  );
   console.log(` Reload Mode     : ${config.reloadMode}`);
   console.log(
     ` Proxy Mode      : ${
       config.useCustomProxies
-        ? `Enabled (${config.proxies.length} proxies loaded, auto-rotation ${
-            config.proxies.length > 1 ? "ON" : "OFF"
+        ? `Enabled (${config.proxies.length} proxies, rotate on block${
+            config.rotateProxyEveryPolls > 0 ? ` + every ${config.rotateProxyEveryPolls} polls` : ""
           })`
         : "Direct connection (ip.json empty/disabled)"
     }`
