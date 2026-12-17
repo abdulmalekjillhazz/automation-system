@@ -1,0 +1,23 @@
+{
+  "browserChannel": "chrome",
+  "targetUrl": "http://localhost:3000",
+  "clickKeywords": [
+    "Book Now",
+    "Select Slot",
+    "Select modules",
+    "Apply Now"
+  ],
+  "customSelector": "",
+  "matchText": "",
+  "workers": 2,
+  "pollIntervalMs": 5000,
+  "highDemandRetryMs": 10000,
+  "pageTimeoutMs": 35000,
+  "sessionLimitHours": 2,
+  "useCustomProxies": false,
+  "proxyFile": "ip.json",
+  "requireAccessServer": true,
+  "accessServerUrl": "http://localhost:4000",
+  "accessKey": "BD-CLIENT-001",
+  "heartbeatIntervalMs": 120000
+}

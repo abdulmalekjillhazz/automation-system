@@ -1,0 +1,14 @@
+{
+  "name": "bd-booking-bot-client",
+  "version": "1.0.0",
+  "description": "Generic configurable browser monitoring & semi-automated booking assistant with remote kill-switch",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "mock": "node mock-server.js"
+  },
+  "dependencies": {
+    "playwright-core": "^1.50.0"
+  }
+}
