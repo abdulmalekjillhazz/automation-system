@@ -11,6 +11,18 @@ function addJitter(baseMs) {
   return baseMs + jitter;
 }
 
+async function dismissCookieBanner(page) {
+  const acceptBtn = page
+    .locator(
+      '#usercentrics-root button[data-testid="uc-accept-all-button"], button:has-text("Accept all"), button:has-text("Alle akzeptieren"), button:has-text("Accept All")'
+    )
+    .first();
+  if (await acceptBtn.isVisible().catch(() => false)) {
+    await acceptBtn.click({ timeout: 3000 }).catch(() => {});
+    await sleep(300);
+  }
+}
+
 async function isElementClickable(locator) {
   const visible = await locator.isVisible().catch(() => false);
   if (!visible) return false;
@@ -23,10 +35,25 @@ async function isElementClickable(locator) {
 async function getContainerText(locator) {
   return locator
     .evaluate((node) => {
-      const semantic = node.closest(
-        'tr, li, article, section, .card, .slot, [class*="exam"], [class*="termin"], [class*="module"], [class*="row"], [class*="item"]'
+      const semantic = node.parentElement?.closest(
+        'tr, li, article, section, .card, .slot, .row, [class*="exam"], [class*="termin"], [class*="module"], [class*="item"]'
       );
-      if (semantic && semantic.innerText) return semantic.innerText;
+      if (semantic && semantic.innerText) {
+        if (semantic.tagName === "TR") {
+          const parts = [];
+          const prev = semantic.previousElementSibling;
+          if (prev && !prev.querySelector("th, button, a")) {
+            parts.push(prev.innerText || "");
+          }
+          parts.push(semantic.innerText || "");
+          const next = semantic.nextElementSibling;
+          if (next && !next.querySelector("th, button, a")) {
+            parts.push(next.innerText || "");
+          }
+          return parts.join("\n");
+        }
+        return semantic.innerText;
+      }
 
       let cur = node.parentElement;
       for (let depth = 0; depth < 4 && cur; depth++) {
@@ -384,6 +411,8 @@ export async function runWorker({
             });
 
       hasLoadedOnce = true;
+      await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => {});
+      await dismissCookieBanner(page);
       const status = response ? response.status() : 0;
       const issue = await inspectPageState(page, config.targetUrl, status);
 
@@ -441,7 +470,12 @@ export async function runWorker({
             .then((r) => ({ kind: "nav", response: r }))
             .catch(() => null);
 
-          await targetButton.click({ timeout: 10000 });
+          try {
+            await targetButton.click({ timeout: 5000 });
+          } catch {
+            await dismissCookieBanner(page);
+            await targetButton.click({ force: true, timeout: 5000 });
+          }
           clickOutcome = await Promise.race([popupPromise, navPromise]);
         } catch (clickErr) {
           coordinator.release(workerId);

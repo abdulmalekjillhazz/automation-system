@@ -317,7 +317,7 @@ while (!isShuttingDown() && !browserState.closedByUser && !coordinator.isQuotaFu
 ```
 এই লুপ চলতেই থাকবে যতক্ষণ না: (ক) `Ctrl+C` চাপা হয়, (খ) ইউজার Chrome বন্ধ করে, অথবা (গ) অন্য কেউ স্লট কনফার্ম করে ফেলে (`isQuotaFull()`)।
 
-লুপের ভেতরে প্রথমেই `page.goto(config.targetUrl, ...)` দিয়ে Goethe-র পেজ লোড হয়। লোড হওয়ার সাথে সাথে **`inspectPageState(page, config.targetUrl, status)`** পেজটাকে এক্স-রে করে দেখে:
+লুপের ভেতরে প্রথমেই `page.goto(config.targetUrl, ...)` দিয়ে Goethe-র পেজ লোড হয়। এরপর `page.waitForLoadState("networkidle", { timeout: 4000 })` অপেক্ষা করে (যাতে জাভাস্ক্রিপ্ট দিয়ে টেবিলের বাটনগুলো রেন্ডার হয়), এবং `dismissCookieBanner(page)` দিয়ে `#usercentrics-root` কুকি পপআপ থাকলে তা সরিয়ে দেয়। লোড হওয়ার সাথে সাথে **`inspectPageState(page, config.targetUrl, status)`** পেজটাকে এক্স-রে করে দেখে:
 
 ```js
   if (httpStatus === 403 || title === "forbidden" || bodySample.includes("your request was forbidden by the server")) {
@@ -375,15 +375,21 @@ for (let i = 0; i < count; i++) {
 - এবার `matchesHints(candidate, config)` ডাকে **`getContainerText(locator)`**:
   ```js
   return locator.evaluate((node) => {
-    const semantic = node.closest(
-      'tr, li, article, section, .card, .slot, [class*="exam"], [class*="termin"], [class*="module"], [class*="row"], [class*="item"]'
+    const semantic = node.parentElement?.closest(
+      'tr, li, article, section, .card, .slot, .row, [class*="exam"], [class*="termin"], [class*="module"], [class*="item"]'
     );
-    if (semantic && semantic.innerText) return semantic.innerText;
+    if (semantic && semantic.innerText) {
+      if (semantic.tagName === "TR") {
+        // Goethe-তে ১টা পরীক্ষা ৩টি <tr>-এ ভাগ করা থাকে (Date -> Button -> Format)
+        ...
+      }
+      return semantic.innerText;
+    }
     ...
   });
   ```
   - `locator.evaluate` এই কোডটুকুকে পাঠিয়ে দেয় **সরাসরি Chrome পেজের ভেতরে (DOM-এ)**! সেখানে `node` হলো ওই আসল `<button>` বা `<a>` ট্যাগ।
-  - `node.closest('tr, ...')` বাটন থেকে উপরের দিকে উঠে পুরো `<tr>` (টেবিলের ওই একটাই সারি) খুঁজে আনে!
+  - `node.parentElement?.closest(...)` বাটন থেকে উপরের দিকে উঠে পুরো `<tr>` (টেবিলের সারি) খুঁজে আনে—আর Goethe-তে যেহেতু তারিখ উপরের `<tr>`-এ এবং ধরন (`Computer-based`/`Paper-based`) নিচের `<tr>`-এ থাকে, তাই বাটনহীন আগের ও পরের `<tr>`-কেও একসাথে জোড়া দেয়!
   - রো ১-এর টেক্সট পেলো: `"22.01.2027 bangkok paper-based select modules"`।
   - `matchesHints()` দেখলো `formatHint` হলো `"computer-based"` — যা রো ১-এ **নেই**! তাই `false`, রো ১ বাদ!
 - `i = 1` (`candidates.nth(1)` = রো ২-এর বাটন):
