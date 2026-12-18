@@ -16,7 +16,7 @@
   "matchText": "",
   "dateHint": "",
   "formatHint": "",
-  "workers": 10,
+  "workers": 3,
   "maxStandbyReserve": 1,
   "pollIntervalMs": 8000,
   "highDemandRetryMs": 12000,
