@@ -295,6 +295,7 @@ async function openWorkerBrowser({ workerId, config, proxy, activeContexts, onUs
     headless: config.headless,
     channel: config.browserChannel,
     viewport: null,
+    timeout: 60000,
     ignoreDefaultArgs: ["--enable-automation"],
     args: launchArgs,
   };
