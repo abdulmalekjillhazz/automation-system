@@ -1,245 +1,459 @@
-# Complete Code & Website Flow Guide (A-to-Z with Parameters & Arguments)
+# গল্পের মতো করে পুরো প্রজেক্টের কোড ও ওয়েবসাইট ফ্লো (A-to-Z)
 
-এই গাইডটা বানানো হয়েছে প্রজেক্টের **সম্পূর্ণ কোড ফ্লো, ওয়েবসাইট ইন্টিগ্রেশন, প্রতিটি ফাংশনের প্যারামিটার-আর্গুমেন্ট, কোথায় কল হয় (`Called by`), এবং ভেতরে লাইন-বাই-লাইন কী কাজ করে (`Inside`)**—সব এক জায়গায় পরিষ্কারভাবে বোঝার জন্য (৮০% English + ২০% বাংলা)।
+ধরো তুমি একজন স্টুডেন্ট, শুধু বেসিক JavaScript আর CRUD জানো। এই গাইডটা পড়ার সময় ভাববে তোমার সামনে **দুটি জিনিস** আছে:
+1. **তোমার পিসির প্রজেক্ট (`bot-client/`)**, আর
+2. **দূরের Goethe-Institut Thailand ওয়েবসাইট (`https://www.goethe.de/ins/th/en/spr/prf/gzb2.cfm`)**।
 
----
-
-## ১. End-to-End System Flow (শুরু থেকে শেষ পর্যন্ত পুরো ছবি)
-
-1. **Launch:** ইউজার `Start-BookingAssistant.bat` (অথবা `npm start` / `BookingAssistant.exe`) চালায় → `bot-client/src/index.js`-এর `main()` চালু হয়।
-2. **Config & Proxy Loading:** `main()` কল করে `loadConfig()` (`src/config.js`) → `config.json` ও `ip.json` পড়ে ভ্যালিডেট করে একটি `config` অবজেক্ট তৈরি করে।
-3. **Managers Setup:** `main()` দুটো শেয়ার্ড ম্যানেজার বানায়:
-   - `coordinator = createReservationCoordinator(config.maxStandbyReserve)` — একাধিক চ্যানেল যেন একসাথে ডাবল বুকিং না করে।
-   - `proxyPool = createProxyPool(...)` — প্রতি চ্যানেলে প্রক্সি বণ্টন ও ব্লক/পিরিয়ডিক রোটেশন সামলানোর জন্য।
-4. **Spawn Workers:** `main()` `1..config.workers` পর্যন্ত লুপ চালিয়ে সমান্তরালভাবে `runWorker({...})` (`src/worker.js`) চালু করে।
-5. **Browser Monitoring Loop:** প্রতিটি ওয়ার্কার আসল **Google Chrome** খোলে (`openWorkerBrowser`), নির্দিষ্ট বিরতিতে `targetUrl` লোড করে, `inspectPageState()` দিয়ে ব্লক/লগইন চেক করে, এবং `findClickableTarget()` দিয়ে ওপেন স্লট খোঁজে।
-6. **Website Handover:** ওপেন স্লট (`Select modules` / `Module wählen`) পেলে লক নিয়ে বাটনে ক্লিক করে, `/coe/options` (`READING / LISTENING / WRITING / SPEAKING`) পেজ পর্যন্ত পৌঁছেই **অটোমেশন থামিয়ে Chrome উইন্ডো ইউজারের হাতে ছেড়ে দেয়**।
+আমরা এখন একটা **বাস্তব গল্প** ধরে শুরু থেকে শেষ পর্যন্ত দেখবো—ক্লায়েন্ট যখন `Start-BookingAssistant.bat` (বা `npm start`) এ ক্লিক করে, তখন ভেতরের প্রতিটা ফাইল, ফাংশন, প্যারামিটার, আর্গুমেন্ট, আর ওয়েবসাইটের স্ক্রিন কীভাবে একটার পর একটা কাজ করে।
 
 ---
 
-## ২. ফাইল-বাই-ফাইল ফাংশন, প্যারামিটার ও আর্গুমেন্ট রেফারেন্স
+## গল্পের পটভূমি (আমাদের উদাহরণ সেটআপ)
+
+ধরো ক্লায়েন্ট তার [config.json](bot-client/config.json) আর [ip.json](bot-client/ip.json)-এ নিচের সেটিংস দিয়েছে:
+
+- `targetUrl`: `"https://www.goethe.de/ins/th/en/spr/prf/gzb2.cfm"`
+- `clickKeywords`: `["Select modules", "Module wählen"]`
+- `dateHint`: `"22/01/2027"` (ধরো ক্লায়েন্ট `/` দিয়ে লিখেছে)
+- `formatHint`: `"Computer-based"`
+- `workers`: `2` (২টা সমান্তরাল Chrome ব্রাউজার চলবে)
+- `maxStandbyReserve`: `1` (যেকোনো ১টা উইন্ডো বুকিং পেজে গেলেই যথেষ্ট)
+- `rotateProxyEveryPolls`: `5` (প্রতি ৫ বার চেক পরপর নতুন প্রক্সি দিয়ে নতুন ব্রাউজার খুলবে)
+- `autoSelectModules`: `false` (মডিউল সিলেকশন পেজে গিয়ে থামবে)
+- `ip.json`: `["103.10.20.1:8000:user1:pass1", "103.10.20.2:8000:user2:pass2", "103.10.20.3:8000:user3:pass3"]`
+
+এখন ক্লায়েন্ট বট চালু করলো। গল্প শুরু!
 
 ---
 
-### File A: [bot-client/src/logger.js](bot-client/src/logger.js)
+## অধ্যায় ১: ঘুম ভাঙা — `src/index.js` থেকে শুরু
 
-টার্মিনালে সময়সহ সুন্দর ফরম্যাটে লগ দেখানোর জন্য এই ফাইল।
+যখনই তুমি `node src/index.js` অথবা `Start-BookingAssistant.bat` (`node.exe app/bot.cjs`) চালাও, কম্পিউটার সবার আগে [bot-client/src/index.js](bot-client/src/index.js)-এর একদম নিচের এই অংশে আসে:
 
-- **`getTimestamp()`** *(no parameters)*
-  - **Called by:** `logger.info`, `logger.success`, `logger.warn`, `logger.error`, `logger.channel`.
-  - **Inside:** `new Date().toLocaleTimeString("en-US", { hour12: true, hour: "2-digit", minute: "2-digit", second: "2-digit" })` দিয়ে `"08:48:30 PM"` ফরম্যাটের সময় রিটার্ন করে।
-- **`logger.info(message)` / `logger.success(message)` / `logger.warn(message)` / `logger.error(message)`**
-  - **Parameter:** `message` (string) — লগ টেক্সট।
-  - **Output:** `[TIME] [INFO] ...`, `[TIME] [READY] ...`, `[TIME] [WARN] ...`, `[TIME] [ERROR] ...`.
-- **`logger.channel(workerId, message)`**
-  - **Parameters:** `workerId` (number, e.g. `1`, `2`), `message` (string).
-  - **Output:** `[TIME] [Channel 1] ...` — কোন চ্যানেল কী করছে তা আলাদা করে দেখায়।
+```js
+const isDirectRun =
+  typeof process !== "undefined" &&
+  Array.isArray(process.argv) &&
+  process.argv[1] &&
+  (process.argv[1].endsWith("index.js") || process.argv[1].endsWith("bot.cjs") || Boolean(process.pkg));
 
----
+if (isDirectRun) {
+  main().catch((err) => {
+    logger.error(err.message);
+    process.exit(1);
+  });
+}
+```
 
-### File B: [bot-client/src/config.js](bot-client/src/config.js)
+**এখানে কী হচ্ছে?**
+- `process.argv[1]` মানে হলো যে ফাইলটা তুমি Node দিয়ে চালিয়েছো তার পাথ (যেমন `.../src/index.js` বা `.../app/bot.cjs`)।
+- যদি অন্য কোনো ফাইল এই ফাইলকে শুধু ইমপোর্ট করে (যেমন টেস্ট স্ক্রিপ্ট), তখন `isDirectRun` মিথ্যা হবে আর `main()` চলবে না।
+- যেহেতু তুমি সরাসরি বট চালিয়েছো, `isDirectRun` সত্য হলো এবং **`main()`** ফাংশন কল হলো!
+- `.catch((err) => ...)` রাখা হয়েছে যাতে কোনো বড় ভুল হলে টার্মিনালে লাল `[ERROR]` দেখিয়ে প্রোগ্রামটা পরিষ্কারভাবে (`process.exit(1)`) বন্ধ হয়।
 
-এই ফাইল `config.json` (অথবা `--config` দিয়ে দেওয়া ফাইল) ও `ip.json` খুঁজে পড়ে এবং নিরাপদ বাউন্ডের মধ্যে সেট করে।
-
-#### Constants ([L6-L13](bot-client/src/config.js#L6-L13))
-- `CURRENT_DIR`: CommonJS বান্ডেলে (`bot.cjs`) `__dirname` নেয়, আর ESM (`node src/index.js`)-এ `path.dirname(fileURLToPath(import.meta.url))` নেয়।
-- `MODULE_ROOT`: `@yao-pkg/pkg` `.exe`-এর ভেতরে `process.pkg` সত্য হলে `path.dirname(process.execPath)` নেয় (যাতে `.exe`-এর পাশের আসল ফোল্ডারে `config.json` খোঁজে), নাহলে `CURRENT_DIR` থেকে এক ধাপ উপরে (`..`) যায়।
-
-#### ১. `parseProxyEntry(raw)` ([L15-L61](bot-client/src/config.js#L15-L61))
-- **Parameter:** `raw` (string) — `ip.json`-এর একটি আইটেম (যেমন `"103.1.2.3:8000:user:pass"` বা `"http://user:pass@103.1.2.3:8000"` বা `"socks5://..."`)।
-- **Called by:** `loadConfig()` (`parsedList.map(parseProxyEntry).filter(Boolean)`) এবং `scripts/check-proxies.mjs`.
-- **Inside:**
-  1. `http://`, `https://`, বা `socks5://` দিয়ে শুরু হলে `new URL(trimmed)` দিয়ে `server` (`protocol//host`), `username`, এবং `password` আলাদা করে।
-  2. স্কিম ছাড়া `@` থাকলে (`user:pass@host:port`) সামনে `http://` লাগিয়ে `URL` দিয়ে ভাঙে।
-  3. কোলন (`:`) দিয়ে ভাগ করে: ২ অংশ হলে `{ server: "http://host:port" }`; ৪+ অংশ হলে প্রথম দুইটা `host:port`, তৃতীয়টা `username`, আর বাকিগুলো `passwordParts.join(":")` (যাতে পাসওয়ার্ডে `:` থাকলেও না ভাঙে)।
-- **Returns:** `{ server, username?, password? }` অথবা ভুল ফরম্যাট হলে `null`।
-
-#### ২. `getCliConfigArg(argv = process.argv.slice(2))` ([L63-L69](bot-client/src/config.js#L63-L69))
-- **Parameter:** `argv` (string array, default CLI arguments after `node script.js`).
-- **Called by:** `resolveConfigPath()`.
-- **Inside:** `argv.indexOf("--config")` খোঁজে; পেলে তার পরের আর্গুমেন্ট (`argv[idx + 1]`, যেমন `"config.mock.json"`) রিটার্ন করে, নাহলে `null`।
-
-#### ৩. `resolveConfigPath(preferredPathOrDir)` ([L71-L105](bot-client/src/config.js#L71-L105))
-- **Parameter:** `preferredPathOrDir` (optional string — ডিরেক্টরি বা ফাইলের পাথ; `main()` থেকে `undefined` আসে তাই `getCliConfigArg()` দেখে)।
-- **Called by:** `loadConfig()`.
-- **Inside:** `--config` পাওয়া গেলে সেই ফাইল/ফোল্ডার চেক করে; নাহলে `[process.cwd(), path.dirname(process.execPath), CURRENT_DIR, MODULE_ROOT]`-এ পরপর `config.json` খোঁজে।
-- **Returns:** `{ baseDir, configPath }` (`baseDir`-এর ভেতরেই `ip.json` ও `user_data_multi/` রাখা হয়)।
-
-#### ৪. `loadConfig(preferredPathOrDir)` ([L107-L190](bot-client/src/config.js#L107-L190))
-- **Parameter:** `preferredPathOrDir` (optional string).
-- **Called by:** `main()` in `src/index.js` এবং `scripts/check-proxies.mjs`.
-- **Inside:**
-  - `fs.readFile` + `JSON.parse` দিয়ে কনফিগ পড়ে।
-  - ভ্যালিডেশন: `targetUrl` (অথবা `url`) না থাকলে এরর থ্রো করে; `clickKeywords` বা `customSelector` অন্তত একটি থাকতে হবে।
-  - রেঞ্জ লকিং: `workers` (1–10), `maxStandbyReserve` (`1..workers`), `pollIntervalMs` (min `3000ms`), `highDemandRetryMs` (min `5000ms`), `pageTimeoutMs` (min `10000ms`), `rotateProxyEveryPolls` (`>= 0`).
-  - `useCustomProxies` সত্য হলে `ip.json` পড়ে `parseProxyEntry` দিয়ে `proxies` অ্যারে তৈরি করে।
-- **Returns:** সম্পূর্ণ স্যানিটাইজড `config` অবজেক্ট।
+`main()` ঢুকেই সবার প্রথম লাইন চালায়:
+```js
+const config = await loadConfig();
+```
+চলো দেখি `loadConfig()` ভেতরে গিয়ে কী করে!
 
 ---
 
-### File C: [bot-client/src/index.js](bot-client/src/index.js)
+## অধ্যায় ২: ব্যাগ গোছানো — `src/config.js` কীভাবে সেটিংস আর প্রক্সি সাজায়
 
-এটা হলো **সিস্টেম ম্যানেজার / অর্কেস্ট্রেটর**।
+[bot-client/src/config.js](bot-client/src/config.js)-এর কাজ হলো হার্ডডিস্ক থেকে `config.json` ও `ip.json` খুঁজে পড়ে সেগুলোকে পরিষ্কার JavaScript অবজেক্ট বানিয়ে `main()`-কে ফেরত দেওয়া।
 
-#### ১. `isShuttingDown()` ([L12-L14](bot-client/src/index.js#L12-L14)) & `shutdown(reason, exitCode = 0)` ([L16-L33](bot-client/src/index.js#L16-L33))
-- **Parameters (`shutdown`):** `reason` (string — লগে প্রিন্ট হয় কেন বন্ধ হলো), `exitCode` (number, default `0`).
-- **Called by:** `SIGINT` (`Ctrl+C`), `SIGTERM`, `sessionTimer` (polling timeout), `keepAliveTimer`, এবং `onContextClosed`.
-- **Inside:** `shuttingDown = true` সেট করে সব টাইমার (`clearTimeout`, `clearInterval`) বন্ধ করে, `activeContexts`-এ থাকা সব Chrome কনটেক্সট `ctx.close()` করে, তারপর `process.exit(exitCode)` করে।
+### ১. ফাইলটা কোথায় আছে খুঁজে বের করা: `resolveConfigPath(preferredPathOrDir)`
 
-#### ২. `createReservationCoordinator(maxStandbyReserve)` ([L38-L70](bot-client/src/index.js#L38-L70))
-- **Parameter:** `maxStandbyReserve` (number — সর্বোচ্চ কয়টা উইন্ডো বুকিং পেজে রাখতে পারবে, যেমন `1`)।
-- **Called by:** `main()` ([L186](bot-client/src/index.js#L186))।
-- **Inside State:** `pending = new Set()` (যারা এই মুহূর্তে স্লটে ক্লিক করছে) এবং `confirmed = new Set()` (যারা সফলভাবে বুকিং পেজে পৌঁছেছে)।
-- **Returned Methods & Arguments:**
-  - `tryAcquire(workerId)`: `pending.size + confirmed.size >= maxStandbyReserve` হলে `false` দেয় (অন্য ওয়ার্কারকে আটকায়); জায়গা থাকলে `pending.add(workerId)` করে `true` দেয়।
-  - `confirm(workerId)`: `pending` থেকে সরিয়ে `confirmed`-এ নেয় এবং `sessionTimer` ক্যানসেল করে (যাতে ফর্ম পূরণের মাঝখানে টাইমআউট হয়ে Chrome বন্ধ না হয়)।
-  - `release(workerId)`: ক্লিক করার পর `403` বা `Wicket` এরর এলে `pending.delete(workerId)` করে লক ছেড়ে দেয়।
-  - `hasConfirmed(workerId)`: এই `workerId` কনফার্ম করেছে কিনা (`true`/`false`).
-  - `isQuotaFull()`: `confirmed.size >= maxStandbyReserve` কিনা (`true` হলে বাকি ওয়ার্কারদের লুপ থেমে যায়)।
-  - `totalConfirmed()`: মোট কতটি স্লট কনফার্ম হয়েছে।
+এই ফাংশন প্রথমে দেখে তুমি কমান্ডে `--config config.mock.json` টাইপের কোনো আলাদা ফাইল দিয়েছো কিনা:
 
-#### ৩. `createProxyPool(proxies = [], cooldownMs = 60000)` ([L72-L142](bot-client/src/index.js#L72-L142))
-- **Parameters:** `proxies` (array of parsed proxy objects from `config.proxies`), `cooldownMs` (number, default `60000ms` = ৬০ সেকেন্ড ব্লক কুলডাউন)।
-- **Called by:** `main()` ([L187](bot-client/src/index.js#L187))।
-- **Inside State:** `inUse = new Map()` (`workerId -> proxyKey`) এবং `blockedUntil = new Map()` (`proxyKey -> timestamp`)।
-- **Returned Methods & Arguments:**
-  - `hasMultiple()`: `proxies.length > 1` কিনা (`true` হলেই রোটেশন সম্ভব)।
-  - `acquireInitial(workerId)`: `proxies[(workerId - 1) % proxies.length]` দিয়ে প্রতিটি ওয়ার্কারকে শুরুতে আলাদা প্রক্সি দেয় এবং `inUse`-এ সেভ করে।
-  - `rotate(currentProxy, workerId, { markBlocked = true } = {})`:
-    - `markBlocked: true` হলে (যেমন `403`/`429`) বর্তমান প্রক্সিকে `Date.now() + cooldownMs` পর্যন্ত ব্লকড মার্ক করে। `markBlocked: false` হলে (পিরিয়ডিক রোটেশন) কুলডাউনে দেয় না।
-    - বর্তমান প্রক্সির ইনডেক্সের পরের ইনডেক্স (`startIndex = curIndex + 1`) থেকে রাউন্ড-রবিন লিস্ট বানায় (`P1 -> P2 -> P3 -> ... -> P1`)।
-    - প্রায়োরিটি: (১) অন্য কেউ ব্যবহার করছে না এবং কুলডাউনে নেই → (২) কুলডাউনে নেই → (৩) যার কুলডাউন সবার আগে শেষ হবে। নির্বাচিত প্রক্সি `inUse`-এ আপডেট করে রিটার্ন করে।
-  - `release(workerId)`: ওয়ার্কার বন্ধ হলে `inUse.delete(workerId)` করে।
+```js
+export function getCliConfigArg(argv = process.argv.slice(2)) {
+  const idx = argv.indexOf("--config");
+  if (idx !== -1 && argv[idx + 1]) {
+    return argv[idx + 1];
+  }
+  return null;
+}
+```
+- `process.argv` হলো তোমার কমান্ডের শব্দগুলোর লিস্ট: `["node.exe", "src/index.js", "--config", "config.mock.json"]`।
+- `.slice(2)` প্রথম ২টা বাদ দিয়ে শুধু `["--config", "config.mock.json"]` নেয়।
+- `--config` পেলে তার পরের শব্দ `"config.mock.json"` রিটার্ন করে।
+- আর `--config` না দিলে (আমাদের গল্পে দেয়নি, তাই `null` আসবে), `resolveConfigPath()` পরপর এই ৪টা জায়গায় `config.json` খোঁজে:
 
-#### ৪. `main()` ([L144-L235](bot-client/src/index.js#L144-L235))
-- **Called by:** Bottom entry guard `if (isDirectRun)` ([L237-L248](bot-client/src/index.js#L237-L248)) — যাতে অন্য স্ক্রিপ্ট `createProxyPool` ইমপোর্ট করলে `main()` দুর্ঘটনাবশত না চলে।
-- **Inside:** `loadConfig()` ডাকে, কনসোলে স্টার্টআপ সামারি প্রিন্ট করে, `sessionTimer` (শুধু পোলিংয়ের জন্য) ও `keepAliveTimer` সেট করে, `1..workerCount` লুপ চালিয়ে `runWorker({...})` প্যারালালভাবে শুরু করে (`Promise.allSettled(workerPromises)`), এবং শেষে হ্যান্ডওভার মেসেজ দেখায়।
+```js
+const candidates = Array.from(
+  new Set([process.cwd(), path.dirname(process.execPath), CURRENT_DIR, MODULE_ROOT])
+);
+```
+**কেন ৪ জায়গায় খোঁজে?**
+কারণ বট কখনো `npm start` দিয়ে চলে, কখনো `dist-portable/app/bot.cjs` থেকে চলে, আবার কখনো `BookingAssistant.exe` (`process.pkg === true`) হিসেবে চলে। `process.pkg` সত্য হলে আসল ফোল্ডার থাকে `path.dirname(process.execPath)`-এ। তাই যে জায়গায়ই থাকুক, `resolveConfigPath()` ঠিকই `{ baseDir, configPath }` খুঁজে বের করে!
 
----
+### ২. প্রক্সির লাইনগুলোকে Playwright-এর ভাষায় অনুবাদ: `parseProxyEntry(raw)`
 
-### File D: [bot-client/src/worker.js](bot-client/src/worker.js)
+`loadConfig()` যখন `ip.json` পড়ে নেয়, তখন সে পায় একটা স্ট্রিং অ্যারে:
+`["103.10.20.1:8000:user1:pass1", ...]`।
+কিন্তু Chrome/Playwright এই এক লাইনের স্ট্রিং সরাসরি বোঝে না—Playwright চায় `{ server, username, password }` আকারের অবজেক্ট। এই অনুবাদের কাজটাই করে `parseProxyEntry(raw)`:
 
-সব ব্রাউজার অটোমেশন এই ফাইলেই হয়। নিচে প্রতিটি ফাংশন সিরিয়াল অনুযায়ী ব্যাখ্যা করা হলো:
+```js
+export function parseProxyEntry(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const trimmed = raw.trim();
 
-#### ১. `sleep(ms)` ([L5-L7](bot-client/src/worker.js#L5-L7))
-- **Parameter:** `ms` (number, milliseconds).
-- **Called by:** `handleModuleSelectionPage()`, `rotateProxyAndBrowser()`, `runWorker()`.
-- **Inside:** `new Promise((resolve) => setTimeout(resolve, ms))` — নির্দিষ্ট মিলিসেকেন্ড এই ওয়ার্কারকে পজ রাখে।
+  if (
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("socks5://")
+  ) {
+    try {
+      const u = new URL(trimmed);
+      const entry = { server: `${u.protocol}//${u.host}` };
+      if (u.username) entry.username = decodeURIComponent(u.username);
+      if (u.password) entry.password = decodeURIComponent(u.password);
+      return entry;
+    } catch {
+      return { server: trimmed };
+    }
+  }
+  ...
+  const parts = trimmed.split(":");
+  if (parts.length === 2) {
+    return { server: `http://${parts[0]}:${parts[1]}` };
+  }
+  if (parts.length >= 4) {
+    const [host, port, username, ...passwordParts] = parts;
+    return {
+      server: `http://${host}:${port}`,
+      username,
+      password: passwordParts.join(":"),
+    };
+  }
+  return null;
+}
+```
 
-#### ২. `addJitter(baseMs)` ([L9-L12](bot-client/src/worker.js#L9-L12))
-- **Parameter:** `baseMs` (number — যেমন `pollIntervalMs` বা `highDemandRetryMs`).
-- **Called by:** `runWorker()` (স্লিপ ও ব্যাকঅফের আগে)।
-- **Inside:** `baseMs + Math.floor(Math.random() * 1200)` — ০ থেকে ১.২ সেকেন্ড র‍্যান্ডম সময় যোগ করে যাতে রিকোয়েস্ট প্যাটার্ন রোবোটিক না হয়।
+**আমাদের উদাহরণ দিয়ে ট্রেস করো:**
+- প্রথম `raw` এলো `"103.10.20.1:8000:user1:pass1"`।
+- এটা `http://` দিয়ে শুরু হয়নি, `@`-ও নেই। তাই নিচে এসে `trimmed.split(":")` হয়ে বানালো:
+  `["103.10.20.1", "8000", "user1", "pass1"]`।
+- অ্যারে ডিস্ট্রাকচারিং হলো: `host = "103.10.20.1"`, `port = "8000"`, `username = "user1"`, `passwordParts = ["pass1"]`।
+- ধরো কারো পাসওয়ার্ডের ভেতর নিজেই কোলন আছে (`pass:123`), তখন `...passwordParts` বাকি সবগুলোকে ধরে `passwordParts.join(":")` দিয়ে আবার `"pass:123"` বানিয়ে নেবে!
+- রিটার্ন করলো: `{ server: "http://103.10.20.1:8000", username: "user1", password: "pass1" }`।
+- আর যদি কেউ `http://user1:pass1@103.10.20.1:8000` ফরম্যাটে দেয়, উপরের `new URL(trimmed)` ঠিক একই `{ server, username, password }` বের করে দেয়।
 
-#### ৩. `isElementClickable(locator)` ([L14-L21](bot-client/src/worker.js#L14-L21))
-- **Parameter:** `locator` (Playwright `Locator` object).
-- **Called by:** `findClickableTarget()`, `handleModuleSelectionPage()`.
-- **Inside:** পরপর তিনটি চেক করে: `locator.isVisible()` (স্ক্রিনে দেখা যাচ্ছে কিনা), `!locator.isDisabled()` (`disabled` অ্যাট্রিবিউট নেই তো), এবং `locator.getAttribute("aria-disabled") !== "true"`। এলিমেন্ট হঠাৎ গায়েব হলে `.catch(() => false)` দিয়ে সেফ ফলব্যাক দেয়।
+### ৩. সেফটি চেক ও কনফিগ রিটার্ন: `loadConfig()`
 
-#### ৪. `getContainerText(locator)` ([L23-L41](bot-client/src/worker.js#L23-L41))
-- **Parameter:** `locator` (Playwright `Locator` pointing to a button/link).
-- **Called by:** `matchesHints()`.
-- **Inside:** `locator.evaluate((node) => ...)` দিয়ে **সরাসরি Chrome পেজের DOM-এর ভেতরে** JavaScript চালায়:
-  1. `node.closest('tr, li, article, section, .card, .slot, [class*="exam"], ...')` দিয়ে বাটনের আসল রো/কার্ড খোঁজে (খালি `<div>` র‍্যাপার স্কিপ করে)।
-  2. না পেলে `for` লুপে সর্বোচ্চ ৪ ধাপ `parentElement` ওপরে ওঠে যতক্ষণ না বাটনের নিজের টেক্সটের চেয়ে বড় প্যারেন্ট টেক্সট পায়।
-  3. শেষ fallback হিসেবে `document.body.innerText` নেয়।
-
-#### ৫. `normalizeDateSeparators(text)` ([L43-L47](bot-client/src/worker.js#L43-L47))
-- **Parameter:** `text` (string).
-- **Called by:** `matchesDateHint()`.
-- **Inside:** Regex `/(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?/g` দিয়ে `"25/11/2026"` বা `"25-11-2026"`-কে `"25.11.2026"` বানায়।
-
-#### ৬. `matchesDateHint(containerText, dateHint)` ([L49-L65](bot-client/src/worker.js#L49-L65))
-- **Parameters:** `containerText` (lowercased row text), `dateHint` (string from `config.dateHint`, e.g. `""` or `"25.11.2026, 07/12/2026"`).
-- **Called by:** `matchesHints()`.
-- **Inside:** `dateHint` খালি হলে `true` দেয়। নাহলে `,` বা `|` দিয়ে ভাগ করে `.some(...)` দিয়ে চেক করে অন্তত একটি তারিখ রো-এর টেক্সটে (সরাসরি অথবা `.` ফরম্যাটে) মিলছে কিনা।
-
-#### ৭. `matchesHints(locator, config)` ([L67-L76](bot-client/src/worker.js#L67-L76))
-- **Parameters:** `locator`, `config`.
-- **Called by:** `findClickableTarget()`.
-- **Inside:** `[config.matchText, config.formatHint].filter(Boolean)` নিয়ে চেক করে `.every(...)` টেক্সট হিন্ট রো-তে আছে কিনা, তারপর `matchesDateHint()` চেক করে (অর্থাৎ `matchText` AND `formatHint` AND `dateHint` সব মিললে তবেই `true`)।
-
-#### ৮. `findClickableTarget(page, config)` ([L78-L109](bot-client/src/worker.js#L78-L109))
-- **Parameters:** `page` (Playwright `Page`), `config`.
-- **Called by:** `runWorker()` ([L419](bot-client/src/worker.js#L419))।
-- **Inside:**
-  - `config.customSelector` থাকলে: `page.locator(config.customSelector)` দিয়ে সব এলিমেন্ট গুনে (`count()`), `nth(i)` লুপ করে প্রথম যেটি `isElementClickable` + `matchesHints` পাশ করে সেটি রিটার্ন করে।
-  - নাহলে `config.clickKeywords`-এর প্রতিটি শব্দে (`"Select modules"`, `"Module wählen"`, ইত্যাদি) `button:has-text(...)`, `a:has-text(...)`, `[role="button"]:has-text(...)`, `input[type="submit"]`, `input[type="button"]` খুঁজে প্রথম ম্যাচিং clickable বাটন রিটার্ন করে; না পেলে `null`।
-
-#### ৯. `inspectPageState(page, targetUrl, httpStatus = 200)` ([L111-L161](bot-client/src/worker.js#L111-L161))
-- **Parameters:** `page`, `targetUrl` (string), `httpStatus` (number, default `200`).
-- **Called by:** `runWorker()` — (১) পেজ লোডের পর ([L388](bot-client/src/worker.js#L388)), এবং (২) বাটন ক্লিকের পর ([L458](bot-client/src/worker.js#L458))।
-- **Inside:** `page.url()`, `page.title()`, এবং `body`-এর প্রথম ১৫০০ অক্ষর পড়ে ৫টি অবস্থা চেক করে:
-  1. `forbidden` (`403` বা `"your request was forbidden by the server"`)
-  2. `rate_limit` (`429` বা `"too many requests"`)
-  3. `concurrent_booking` (URL-এ `/coe/wicket` বা `"begonnene buchungen"`)
-  4. `challenge` (`"just a moment"`, `"attention required"`, `"access denied"`)
-  5. `auth` (`/login`, `/signin`, `auth.`, `sso.`, অথবা ডোমেইন পরিবর্তন)
-- **Returns:** `{ type, detail }` অথবা পেজ ঠিক থাকলে `null`।
-
-#### ১০. `matchesRequestedModule(labelText, requestedModules)` ([L170-L177](bot-client/src/worker.js#L170-L177))
-- **Parameters:** `labelText` (checkbox row text), `requestedModules` (array like `["LESEN", "HÖREN", ...]`).
-- **Called by:** `handleModuleSelectionPage()`.
-- **Inside:** `MODULE_ALIASES` ম্যাপ ব্যবহার করে জার্মান (`LESEN`, `HÖREN`, `SCHREIBEN`, `SPRECHEN`) ও ইংরেজি (`reading`, `listening`, `writing`, `speaking`) দুই নামই চিনতে পারে।
-
-#### ১১. `handleModuleSelectionPage(page, config, workerId)` ([L179-L240](bot-client/src/worker.js#L179-L240))
-- **Parameters:** `page`, `config`, `workerId`.
-- **Called by:** `runWorker()` ([L486](bot-client/src/worker.js#L486))।
-- **Inside:**
-  - প্রথমে দেখে পেজটা `/coe/options` (বা `VERFÜGBARE MODULE` / `AVAILABLE MODULES`) কিনা।
-  - `config.autoSelectModules === false` (বর্তমান ডিফল্ট) হলে সাথে সাথে `{ handled: false, selected: [] }` রিটার্ন করে, যাতে ক্লায়েন্ট নিজে `READING / LISTENING / WRITING / SPEAKING` সিলেক্ট করতে পারে।
-  - `true` হলে প্রতিটি clickable checkbox-এর টেক্সট `matchesRequestedModule` দিয়ে মিলিয়ে `box.check()` করে, এবং `config.autoClickProceed` ও `true` হলে `WEITER` / `Continue` / `Next` বাটন ক্লিক করে।
-
-#### ১২. `isProxyFailureMessage(message = "")` ([L242-L252](bot-client/src/worker.js#L242-L252))
-- **Parameter:** `message` (error message string).
-- **Called by:** `runWorker()`-এর `catch (err)` ব্লকে ([L531](bot-client/src/worker.js#L531))।
-- **Inside:** Chromium প্রক্সি/নেটওয়ার্ক এরর (`err_proxy`, `err_tunnel`, `net::err_connection_reset`, ইত্যাদি) ম্যাচ করলে `true` দেয় যাতে বট প্রক্সি বদলে নিতে পারে।
-
-#### ১৩. `openWorkerBrowser({ workerId, config, proxy, activeContexts, onUserClosed })` ([L254-L297](bot-client/src/worker.js#L254-L297))
-- **Parameters (destructured object):**
-  - `workerId` (number) → `user_data_multi/profile_<workerId>` ফোল্ডার বানায়।
-  - `config` → `headless`, `browserChannel`, `targetUrl` নেয়।
-  - `proxy` (`{ server, username?, password? } | null`) → `launchOptions.proxy`-তে সেট হয়।
-  - `activeContexts` (`Set`) → খোলা সব ব্রাউজার কনটেক্সট ট্র্যাক করে।
-  - `onUserClosed` (`onContextClosed` callback) → ইউজার হাত দিয়ে Chrome বন্ধ করলে `index.js`-কে জানায়।
-- **Called by:** `runWorker()` শুরুতে ([L313](bot-client/src/worker.js#L313)) এবং `rotateProxyAndBrowser()`-এ ([L357](bot-client/src/worker.js#L357))।
-- **Inside:** `chromium.launchPersistentContext(...)` দিয়ে আসল Chrome খোলে (`--disable-blink-features=AutomationControlled`, `ignoreDefaultArgs: ["--enable-automation"]`, এবং লোকাল প্রক্সি টেস্টের জন্য `--proxy-bypass-list=<-loopback>`), `context.on("close")` লিসেনার লাগায় (যেটি `state.rotating === true` হলে ইগনোর করে), প্রথম ট্যাব রেখে বাড়তি ব্ল্যাঙ্ক ট্যাব বন্ধ করে, এবং `{ rotating, closedByUser, context, page }` রিটার্ন করে।
-
-#### ১৪. `rotateProxyAndBrowser(reason, { markBlocked = true } = {})` ([L334-L365](bot-client/src/worker.js#L334-L365))
-- **Parameters:** `reason` (string — লগে কারণ দেখানোর জন্য), options `{ markBlocked }` (`true` হলে পুরনো প্রক্সিতে ৬০ সেকেন্ড কুলডাউন বসে)।
-- **Called by:** `runWorker()`-এর ভেতর ৩ জায়গায়: `403`/`429` লোডে ([L391](bot-client/src/worker.js#L391)), পোস্ট-ক্লিক `403`/`429` এ ([L470](bot-client/src/worker.js#L470)), পিরিয়ডিক চেক পূর্ণ হলে ([L508](bot-client/src/worker.js#L508)), এবং প্রক্সি নেটওয়ার্ক এররে ([L531](bot-client/src/worker.js#L531))।
-- **Inside:** `proxyPool.rotate(...)` থেকে নতুন প্রক্সি নেয়, `browserState.rotating = true` করে পুরনো Chrome বন্ধ করে, `sleep(350)` দেয় (যাতে Windows ফাইল লক ছাড়ে), কাউন্টার রিসেট করে, আর `openWorkerBrowser()` দিয়ে **নতুন প্রক্সিতে নতুন ফুল Chrome উইন্ডো** খোলে।
-
-#### ১৫. `runWorker({ workerId, config, proxy, proxyPool, activeContexts, isShuttingDown, coordinator, onContextClosed })` ([L299-L556](bot-client/src/worker.js#L299-L556))
-- **Called by:** `main()` in `src/index.js` ([L206](bot-client/src/index.js#L206))।
-- **Inside Loop Lifecycle:**
-  1. `page.goto` (বা `page.reload`) করে এবং `inspectPageState()` চেক করে।
-  2. `403`/`429` পেলে প্রক্সি রোটেট করে অথবা exponential backoff (`highDemandRetryMs * 2^(step-1)`) দেয়; `auth`/`challenge` পেলে পোলিং পজ করে ইউজারের জন্য অপেক্ষা করে।
-  3. `findClickableTarget()` বাটন পেলে `coordinator.tryAcquire(workerId)` লক নেয়।
-  4. `Promise.race([popupPromise, navPromise])` দিয়ে পপআপ ট্যাব অথবা সেইম-ট্যাব নেভিগেশন দুটোর যেকোনো একটি দ্রুত ধরে `targetButton.click()` করে।
-  5. ক্লিকের পর `inspectPageState()` চেক করে — `403`/`Wicket` এরর হলে `coordinator.release(workerId)` করে লক ছাড়ে; সুস্থ হলে `handleModuleSelectionPage()`, `coordinator.confirm(workerId)`, বীপ সাউন্ড (`\x07`) দিয়ে হ্যান্ডওভার করে `return` করে।
-  6. স্লট না পেলে `pollsOnCurrentProxy++` করে; `rotateProxyEveryPolls` পূর্ণ হলে `rotateProxyAndBrowser(..., { markBlocked: false })` চালায়, নাহলে `pollIntervalMs + jitter` ঘুম দিয়ে পরের চেক শুরু করে।
-  7. লুপ শেষে `closeOtherBrowsersOnMatch` সত্য হলেই কেবল অন্য স্ট্যান্ডবাই উইন্ডো বন্ধ করে, নাহলে খোলাই রাখে।
+`loadConfig()` শেষে কিছু ভুল ঠেকানোর লিমিট বসায়—যেমন `workers` কখনোই ১০-এর বেশি বা ১-এর কম হতে দেবে না (`Math.max(1, Math.min(..., 10))`), `pollIntervalMs` কমপক্ষে `3000` মিলিসেকেন্ড (৩ সেকেন্ড) রাখবে যাতে ভুল করে `0` দিলে সাইট ক্র্যাশ বা ব্যান না হয়। শেষে পুরো `config` অবজেক্ট `main()`-এর হাতে তুলে দেয়।
 
 ---
 
-## ৩. লাইভ Goethe ওয়েবসাইটের সাথে কোডের মিল (Website Flow Mapping)
+## অধ্যায় ৩: ম্যানেজারের পরিকল্পনা — `src/index.js`-এ লক ও প্রক্সি পুল তৈরি
 
-| ওয়েবসাইটের ধাপ | ব্রাউজার / URL-এ যা ঘটে | কোডের যে অংশ কাজ করে |
-| :--- | :--- | :--- |
-| **১. Exam List Page** | `https://www.goethe.de/ins/th/en/spr/prf/gzb2.cfm` লোড হয়; পরীক্ষার তারিখ, শহর (`Bangkok`), ধরন (`Computer-based`/`Paper-based`) ও `Select modules` বাটন থাকে। | `runWorker()`-এ `page.goto()` → `inspectPageState()` → `findClickableTarget()` → `matchesHints()` |
-| **২. WAF / Rate Limit** | কোনো IP বেশি হিট করলে `403 Forbidden` বা `429` আসে। | `inspectPageState()` → `rotateProxyAndBrowser()` (নতুন প্রক্সিতে নতুন Chrome) অথবা exponential backoff |
-| **৩. Slot Entry** | `Select modules` ক্লিক করলে `/coe/entry?...` হয়ে নতুন সেশন শুরু হয়। | `coordinator.tryAcquire()` → `Promise.race([popupPromise, navPromise])` |
-| **৪. Double Booking Guard** | একই সাথে ২টা বুকিং চালু হলে `/coe/wicket/page` এরর দেয় (*"begonnene Buchungen"*). | `coordinator` (`maxStandbyReserve: 1`) + পোস্ট-ক্লিক `inspectPageState()` → `coordinator.release()` |
-| **৫. Selection Page** | `/coe/options?coessionid=...` পেজে `READING`, `LISTENING`, `WRITING`, `SPEAKING` চেকবক্স আসে। | `handleModuleSelectionPage()` (`autoSelectModules: false` থাকায় থেমে যায়) → `coordinator.confirm()` → Handover to User |
-| **৬. Checkout (Manual)** | ইউজার মডিউল বেছে `CONTINUE >>` ক্লিক করে `PERSONAL DATA` ও `PAYMENT` নিজে সম্পন্ন করে। | বট তখন চুপচাপ Chrome উইন্ডো খোলা রাখে যতক্ষণ না ইউজার ব্রাউজার বন্ধ করে (`onContextClosed`)। |
+এখন `main()`-এর হাতে `config` চলে এসেছে। ২টা Chrome একসাথে চালাতে গেলে ২টা বড় সমস্যা হতে পারে:
+- **সমস্যা ১:** ২টা Chrome যদি একই সাথে ওপেন সিট দেখে ক্লিক করে, Goethe সাইট বলবে *"আপনি অলরেডি একটা বুকিং শুরু করেছেন, নতুনটা করা যাবে না!"* (`Bitte beenden Sie andere begonnene Buchungen`)।
+- **সমস্যা ২:** কোনো প্রক্সি `403` খেলে বা ৫ বার চেক হয়ে গেলে, পরের চ্যানেল যেন অন্যের ব্যবহৃত বা ব্লকড প্রক্সি না নিয়ে ফ্রেশ প্রক্সি পায়!
+
+এই দুটো সমস্যার জন্য `main()` দুজন **বডিগার্ড (Manager)** বানায়:
+
+### বডিগার্ড ১: `createReservationCoordinator(maxStandbyReserve)`
+
+এখানে `maxStandbyReserve = 1` পাঠানো হলো। ভেতরের কোড দেখো:
+
+```js
+function createReservationCoordinator(maxStandbyReserve) {
+  const pending = new Set();
+  const confirmed = new Set();
+
+  return {
+    tryAcquire(workerId) {
+      if (pending.has(workerId) || confirmed.has(workerId)) return true;
+      if (pending.size + confirmed.size >= maxStandbyReserve) return false;
+      pending.add(workerId);
+      return true;
+    },
+    confirm(workerId) {
+      pending.delete(workerId);
+      confirmed.add(workerId);
+      if (sessionTimer) {
+        clearTimeout(sessionTimer);
+        sessionTimer = null;
+      }
+    },
+    release(workerId) {
+      pending.delete(workerId);
+    },
+    ...
+```
+
+**এটা বাস্তবে কীভাবে কাজ করে?**
+- `pending` হলো *"চেষ্টা করছি"* তালিকা, আর `confirmed` হলো *"স্লট পেয়ে গেছি"* তালিকা।
+- ধরো Channel 2 আগে স্লট দেখলো। সে `tryAcquire(2)` কল করলো। তখন `pending.size + confirmed.size` হলো `0 + 0 = 0`, যা `1`-এর কম। তাই Channel 2 পাস পেলো (`true`), আর `pending`-এ `2` যুক্ত হলো।
+- ঠিক ১ সেকেন্ড পর Channel 1-ও বাটন দেখলো। সে `tryAcquire(1)` কল করলো। এবার `pending.size + confirmed.size` হলো `1`, যা `maxStandbyReserve (1)`-এর সমান! তাই Channel 1-কে সে `false` বলে আটকে দিলো।
+- এবার ধরো Channel 2 ক্লিক করার পর `/coe/entry` পেজে গিয়ে **`403 Forbidden`** খেলো! তখন Channel 2 সাথে সাথে **`release(2)`** কল করে `pending` খালি করে দেবে—ফলে পরের মুহূর্তে Channel 1 আবার চেষ্টা করার সুযোগ পাবে!
+- আর যদি Channel 2 সফলভাবে `/coe/options` পেজে ঢুকে পড়ে, তখন সে **`confirm(2)`** কল করবে। সাথে সাথে `confirmed`-এ `2` ঢুকবে, `isQuotaFull()` সত্য হবে, আর `clearTimeout(sessionTimer)` হয়ে যাবে—যাতে ক্লায়েন্ট ধীরেসুস্থে পেমেন্ট করার সময় ২ ঘণ্টার টাইমার শেষ হয়ে Chrome বন্ধ না হয়ে যায়!
+
+### বডিগার্ড ২: `createProxyPool(proxies, cooldownMs = 60000)`
+
+আমাদের গল্পে `ip.json`-এ ৩টা প্রক্সি আছে (`P1`, `P2`, `P3`), আর `workers` হলো `2`:
+
+```js
+    acquireInitial(workerId) {
+      if (proxies.length === 0) return null;
+      const proxy = proxies[(workerId - 1) % proxies.length];
+      inUse.set(workerId, keyOf(proxy));
+      return proxy;
+    },
+```
+- Channel `1` (`workerId = 1`): `(1 - 1) % 3 = 0` → পায় **`P1`**।
+- Channel `2` (`workerId = 2`): `(2 - 1) % 3 = 1` → পায় **`P2`**।
+- আর **`P3`** এখন ফ্রি পড়ে আছে ব্যাকআপে!
+
+এবার দেখো `rotate(currentProxy, workerId, { markBlocked = true } = {})` কীভাবে কাজ করে:
+```js
+      const curKey = keyOf(currentProxy);
+      if (markBlocked && curKey) {
+        blockedUntil.set(curKey, Date.now() + cooldownMs);
+      }
+      ...
+      const curIndex = proxies.findIndex((p) => keyOf(p) === curKey);
+      const startIndex = curIndex >= 0 ? curIndex + 1 : 0;
+      const ordered = [];
+      for (let offset = 0; offset < proxies.length; offset++) {
+        ordered.push(proxies[(startIndex + offset) % proxies.length]);
+      }
+```
+- ধরো Channel 1-এর `P1` ব্লক (`403`) খেলো। সে `rotate(P1, 1, { markBlocked: true })` কল করলো।
+- প্রথমেই `P1`-কে `Date.now() + 60000` (মানে ৬০ সেকেন্ডের জেল/কুলডাউন) দেওয়া হলো।
+- তারপর `ordered` লিস্ট বানানো হলো বর্তমানটার ঠিক পরের অবস্থান থেকে: `[P2, P3, P1]`।
+- প্রথম চেক: এমন প্রক্সি খোঁজো যেটা অন্য কেউ ব্যবহার করছে না (`!usedByOthers.has(k)`) এবং কুলডাউনে নেই। `P2` তো Channel 2 ব্যবহার করছে, তাই সেটা বাদ! **`P3`** ফ্রি এবং সুস্থ—তাই Channel 1 সাথে সাথে **`P3`** পেয়ে গেলো!
+- আর ধরো কেউ ব্লক খায়নি, শুধু `rotateProxyEveryPolls = 5` পূর্ণ হয়েছে (`markBlocked: false`), তখন `P1`-কে জেলে না পাঠিয়েই লিস্ট ঘুরে পরের ফ্রি প্রক্সি `P3` নেবে।
+
+### ওয়ার্কারদের মাঠে নামানো (`main()` লুপ)
+
+```js
+  for (let i = 1; i <= workerCount; i++) {
+    const initialProxy = proxyPool.acquireInitial(i);
+
+    workerPromises.push(
+      runWorker({
+        workerId: i,
+        config,
+        proxy: initialProxy,
+        proxyPool,
+        activeContexts,
+        isShuttingDown,
+        coordinator,
+        onContextClosed: (id) => {
+          logger.channel(id, "Browser window closed.");
+          if (allWorkersDone && activeContexts.size === 0 && !shuttingDown) {
+            shutdown("All browser windows were closed by the user", 0);
+          }
+        },
+      })
+    );
+  }
+```
+লক্ষ্য করো `main()` প্রতিটা ওয়ার্কারের হাতে একই সাথে এই ৮টা জিনিস তুলে দিচ্ছে:
+1. `workerId` (`1` অথবা `2`) — আমার পরিচয় কী।
+2. `config` — সব সেটিংস।
+3. `proxy` — শুরুতে কোন প্রক্সি নিয়ে নামবো (`P1` বা `P2`)।
+4. `proxyPool` — প্রক্সি বদলাতে চাইলে কাকে বলবো।
+5. `activeContexts` — একটি শেয়ার্ড `Set`, যাতে `Ctrl+C` চাপলে `shutdown()` সব খোলা Chrome একসাথে বন্ধ করতে পারে।
+6. `isShuttingDown` — একটা ফাংশন যেটা বলবে অ্যাপ বন্ধ হচ্ছে কিনা।
+7. `coordinator` — আমাদের রিজার্ভেশন তালা।
+8. `onContextClosed` — ইউজার নিজে Chrome-এর লাল `X` চেপে বন্ধ করলে `index.js`-কে খবর দেওয়ার কলব্যাক।
 
 ---
 
-## ৪. টেস্টিং ও ডিস্ট্রিবিউশন স্ক্রিপ্টস
+## অধ্যায় ৪: যুদ্ধের মাঠ — `src/worker.js` কীভাবে ব্রাউজার চালায় ও স্লট ধরে
 
-- **[bot-client/mock-server.js](bot-client/mock-server.js):** Node `http` সার্ভার (পোর্ট `3000`) — `/admin/open`, `/admin/close`, `/admin/429`, `/admin/forbidden`, `/admin/wicket`, `/coe/entry`, `/coe/options`, `/coe/personal-details` রুট দিয়ে অফলাইনে পুরো Goethe ফ্লো নকল করে।
-- **[bot-client/mock-proxy.js](bot-client/mock-proxy.js):** Node `http` + `net` সার্ভার (পোর্ট `8888`, `8889`) — `Proxy-Authorization: Basic` (`demo:demo123`) চেক করে HTTP ও HTTPS (`CONNECT`) প্রক্সি টানেল চালায়।
-- **[bot-client/scripts/check-proxies.mjs](bot-client/scripts/check-proxies.mjs):** `ip.json`-এর প্রতিটি প্রক্সি দিয়ে `chromium.launch` করে `api.ipify.org` থেকে Exit IP এবং `targetUrl` থেকে HTTP স্ট্যাটাস চেক করে।
-- **[bot-client/scripts/build-portable.mjs](bot-client/scripts/build-portable.mjs):** `esbuild` দিয়ে `src/index.js` বান্ডিল করে `dist-portable/app/bot.cjs` বানায় + সাইনড `node.exe` + `playwright-core` + `Start-BookingAssistant.bat` কপি করে।
-- **[bot-client/scripts/build-exe.mjs](bot-client/scripts/build-exe.mjs):** `esbuild` + `@yao-pkg/pkg` (`bot-client/pkg.json` অ্যাসেটস সহ) দিয়ে সিঙ্গেল `dist/BookingAssistant.exe` তৈরি করে।
+এবার আমরা `runWorker({...})` ফাংশনের ভেতরে ঢুকে গেলাম।
+
+### Act 1: আসল Chrome উইন্ডো খোলা (`openWorkerBrowser`)
+
+```js
+async function openWorkerBrowser({ workerId, config, proxy, activeContexts, onUserClosed }) {
+  const profileDir = path.join(config.baseDir, "user_data_multi", `profile_${workerId}`);
+  const launchArgs = [
+    "--disable-blink-features=AutomationControlled",
+    "--no-first-run",
+    "--no-default-browser-check",
+  ];
+  const targetHost = new URL(config.targetUrl).hostname.toLowerCase();
+  if (proxy && (targetHost === "localhost" || targetHost === "127.0.0.1")) {
+    launchArgs.push("--proxy-bypass-list=<-loopback>");
+  }
+
+  const launchOptions = {
+    headless: config.headless,
+    channel: config.browserChannel,
+    viewport: null,
+    ignoreDefaultArgs: ["--enable-automation"],
+    args: launchArgs,
+  };
+```
+
+**এখানে প্রতিটা লাইনের আসল রহস্য:**
+1. **`profileDir`**: `user_data_multi/profile_1` নামে আলাদা ফোল্ডার। এর ফলে Channel 1 ও Channel 2-এর কুকিজ, লগইন সেশন আলাদা থাকে—একজন `MeinGoethe.de`-তে লগইন থাকলে পরের বার বট চালালেও লগইন সেভ থাকে।
+2. **`--disable-blink-features=AutomationControlled` + `ignoreDefaultArgs: ["--enable-automation"]`**: সাধারণত Playwright দিয়ে Chrome খুললে ব্রাউজার ওয়েবসাইটকে বলে দেয় *"আমি একজন রোবট"* (`navigator.webdriver = true`) এবং উপরে *"Chrome is being controlled..."* ব্যানার দেখায়। এই দুটো ফ্ল্যাগ দিয়ে বটকে দেখতে স্বাভাবিক মানুষের Chrome-এর মতো করা হয়।
+3. **`--proxy-bypass-list=<-loopback>`**: Chrome-এর স্বভাব হলো `localhost` বা `127.0.0.1` সাইটে সে প্রক্সি ব্যবহার করে না। তাই তুমি যখন `mock-proxy.js` দিয়ে লোকালি টেস্ট করবে, তখনই শুধু এই ফ্ল্যাগ যোগ হয়ে `localhost`-কেও প্রক্সির ভেতর দিয়ে পাঠায়।
+4. **`context.on("close", ...)` ও `state.rotating`**:
+   ```js
+   context.on("close", () => {
+     activeContexts.delete(context);
+     if (state.rotating) return;
+     state.closedByUser = true;
+     if (onUserClosed) onUserClosed(workerId);
+   });
+   ```
+   কল্পনা করো বট যখন প্রক্সি বদলানোর জন্য পুরনো Chrome বন্ধ করবে, তখন Chrome বলবে *"আমি বন্ধ হলাম!"*—তখন `index.js` ভাবতে পারতো ইউজার পুরো প্রোগ্রাম বন্ধ করে দিয়েছে! এজন্য প্রক্সি বদলানোর আগে বট `state.rotating = true` করে নেয়, যাতে এই `if (state.rotating) return;` লাইনটা সেই মিথ্যা অ্যালার্ম থামিয়ে দেয়।
+5. **বাড়তি `about:blank` ট্যাব ক্লিনআপ:** `existingPages[0]` রেখে বাকি পুরনো/খালি ট্যাব লুপ করে `close()` করে দেয়।
+
+### Act 2: অবিরাম পাহারা লুপ ও পেজ চেক (`while` loop + `inspectPageState`)
+
+এবার শুরু হলো মূল লুপ:
+```js
+while (!isShuttingDown() && !browserState.closedByUser && !coordinator.isQuotaFull())
+```
+এই লুপ চলতেই থাকবে যতক্ষণ না: (ক) `Ctrl+C` চাপা হয়, (খ) ইউজার Chrome বন্ধ করে, অথবা (গ) অন্য কেউ স্লট কনফার্ম করে ফেলে (`isQuotaFull()`)।
+
+লুপের ভেতরে প্রথমেই `page.goto(config.targetUrl, ...)` দিয়ে Goethe-র পেজ লোড হয়। লোড হওয়ার সাথে সাথে **`inspectPageState(page, config.targetUrl, status)`** পেজটাকে এক্স-রে করে দেখে:
+
+```js
+  if (httpStatus === 403 || title === "forbidden" || bodySample.includes("your request was forbidden by the server")) {
+    return { type: "forbidden", detail: "HTTP 403 / Server Forbidden" };
+  }
+  if (httpStatus === 429 || bodySample.includes("too many requests")) {
+    return { type: "rate_limit", detail: "HTTP 429 / Too Many Requests" };
+  }
+  if (currentUrl.includes("/coe/wicket") || bodySample.includes("begonnene buchungen") || bodySample.includes("started bookings")) {
+    return { type: "concurrent_booking", detail: "..." };
+  }
+  if (title.includes("just a moment") || title.includes("attention required") || title.includes("access denied")) {
+    return { type: "challenge", detail: "bot verification challenge detected" };
+  }
+  if (currentUrl.includes("/login") || currentUrl.includes("/signin") || currentUrl.includes("auth.") || currentUrl.includes("sso.") || (!currentUrl.includes(targetHost) && !currentUrl.startsWith("about:"))) {
+    return { type: "auth", detail: "login/auth redirect detected" };
+  }
+```
+**এখানে ৩ ধরনের প্রতিক্রিয়া হয়:**
+1. **যদি `forbidden` (403) বা `rate_limit` (429) আসে:**
+   বট সাথে সাথে **`rotateProxyAndBrowser(issue.detail)`** কল করে। Playwright-এ চালু ব্রাউজারের ভেতর প্রক্সি বদলানো যায় না, তাই `rotateProxyAndBrowser` করে:
+   - `proxyPool.rotate(...)` থেকে পরের প্রক্সি নেয় (`P1` → `P3`),
+   - `browserState.rotating = true` করে পুরনো Chrome বন্ধ করে `350ms` অপেক্ষা করে (যাতে Windows প্রোফাইল ফাইল ছেড়ে দেয়),
+   - `openWorkerBrowser()` দিয়ে **নতুন প্রক্সিতে একদম নতুন ফুল Chrome উইন্ডো** খুলে আবার `targetUrl`-এ ঢুকে পড়ে!
+   - *(যদি `ip.json`-এ আর কোনো প্রক্সি না থাকে, তখন `backoffStep` বাড়িয়ে `12s -> 24s -> 48s` করে Exponential Backoff দেয়।)*
+2. **যদি `auth` (লগইন পেজ) বা `challenge` (Cloudflare ক্যাপচা) আসে:**
+   বট পোলিং থামিয়ে প্রতি ৪ সেকেন্ড পরপর চুপচাপ অপেক্ষা করে আর কনসোলে ওয়ার্নিং দেয়—যাতে তুমি Chrome উইন্ডোতে আরামে লগইন বা ক্যাপচা শেষ করতে পারো। লগইন শেষ হয়ে যেইমাত্র মূল পেজে ফিরবে, বট পরের লাইনে চলে যাবে!
+3. **যদি পেজ একদম সুস্থ (`issue === null`) হয়:**
+   এবার শুরু হয় আসল স্লট খোঁজা!
+
+### Act 3: খোলা সিট, সঠিক ফরম্যাট আর তারিখ খোঁজা (`findClickableTarget` → `getContainerText` → `matchesHints`)
+
+Goethe-র ওয়েবসাইটে টেবিলের ভেতর একাধিক পরীক্ষার তারিখ থাকে, যেমন:
+- রো ১: `22.01.2027 | Bangkok | Paper-based | [Select modules]`
+- রো ২: `22.01.2027 | Bangkok | Computer-based | [Select modules]`
+
+এখন আমাদের গল্পে `dateHint = "22/01/2027"` আর `formatHint = "Computer-based"`। বট কীভাবে ভুল রো ১-এ ক্লিক না করে ঠিক রো ২-ই ধরে?
+
+১. প্রথমে **`findClickableTarget(page, config)`** পেজের সব `"Select modules"` বাটন/লিংক খুঁজে বের করে:
+```js
+const candidates = page.locator(
+  `button:has-text("${escaped}"), a:has-text("${escaped}"), [role="button"]:has-text("${escaped}"), input[type="submit"][value*="${escaped}" i], input[type="button"][value*="${escaped}" i]`
+);
+const count = await candidates.count().catch(() => 0);
+for (let i = 0; i < count; i++) {
+  const candidate = candidates.nth(i);
+  if (!(await isElementClickable(candidate))) continue;
+  if (await matchesHints(candidate, config)) {
+    return candidate;
+  }
+}
+```
+- `candidates.count()` বলে দিলো পেজে ২টা `"Select modules"` বাটন আছে।
+- `i = 0` (`candidates.nth(0)` = রো ১-এর বাটন): `isElementClickable()` দেখলো এটা visible এবং disabled না (`true`)।
+- এবার `matchesHints(candidate, config)` ডাকে **`getContainerText(locator)`**:
+  ```js
+  return locator.evaluate((node) => {
+    const semantic = node.closest(
+      'tr, li, article, section, .card, .slot, [class*="exam"], [class*="termin"], [class*="module"], [class*="row"], [class*="item"]'
+    );
+    if (semantic && semantic.innerText) return semantic.innerText;
+    ...
+  });
+  ```
+  - `locator.evaluate` এই কোডটুকুকে পাঠিয়ে দেয় **সরাসরি Chrome পেজের ভেতরে (DOM-এ)**! সেখানে `node` হলো ওই আসল `<button>` বা `<a>` ট্যাগ।
+  - `node.closest('tr, ...')` বাটন থেকে উপরের দিকে উঠে পুরো `<tr>` (টেবিলের ওই একটাই সারি) খুঁজে আনে!
+  - রো ১-এর টেক্সট পেলো: `"22.01.2027 bangkok paper-based select modules"`।
+  - `matchesHints()` দেখলো `formatHint` হলো `"computer-based"` — যা রো ১-এ **নেই**! তাই `false`, রো ১ বাদ!
+- `i = 1` (`candidates.nth(1)` = রো ২-এর বাটন):
+  - `getContainerText` পেলো: `"22.01.2027 bangkok computer-based select modules"`।
+  - `formatHint` (`"computer-based"`) মিলে গেলো!
+  - এবার **`matchesDateHint(containerText, "22/01/2027")`** চললো:
+    `normalizeDateSeparators("22/01/2027")` স্ল্যাশটাকে ডট বানিয়ে করলো `"22.01.2027"`। সেটা রো ২-এর টেক্সটে মিলে গেলো → **`true`**!
+  - `findClickableTarget()` সাথে সাথে **রো ২-এর বাটনটা** ফেরত দিলো!
+
+### Act 4: লক নেওয়া, ক্লিক রেস, পোস্ট-ক্লিক পরীক্ষা, এবং হ্যান্ডওভার
+
+বাটন পাওয়ার সাথে সাথে যা ঘটে:
+1. **লক নেওয়া:** `if (!coordinator.tryAcquire(workerId))` — অনুমতি পেলে এগোয়, নাহলে `1s` অপেক্ষা করে স্ট্যান্ডবাই থাকে।
+2. **পপআপ বনাম সেম-ট্যাব রেস:**
+   ```js
+   const popupPromise = context
+     .waitForEvent("page", { timeout: config.pageTimeoutMs })
+     .then((p) => ({ kind: "popup", page: p }))
+     .catch(() => null);
+   const navPromise = page
+     .waitForNavigation({ waitUntil: "domcontentloaded", timeout: config.pageTimeoutMs })
+     .then((r) => ({ kind: "nav", response: r }))
+     .catch(() => null);
+
+   await targetButton.click({ timeout: 10000 });
+   clickOutcome = await Promise.race([popupPromise, navPromise]);
+   ```
+   কেন `Promise.race`? কারণ কোনো সাইটে বাটন ক্লিক করলে নতুন ট্যাব (`popup`) খোলে, আবার Goethe-তে একই ট্যাবে `/coe/entry?...` পেজে (`nav`) চলে যায়। `Promise.race` দুটোর মধ্যে **যেটা আগে ঘটবে** সাথে সাথে সেটা ধরে নেয়—অকারণে ৩৫ সেকেন্ড অপেক্ষা করে বসে থাকে না!
+3. **ক্লিক করার পরের নিরাপত্তা চেক:**
+   Goethe অনেক সময় মূল পেজে `200 OK` দিলেও `"Select modules"` ক্লিক করার পর `/coe/entry`-তে গিয়ে `403 Forbidden` বা `/coe/wicket` এরর দেয়!
+   তাই `activePage` লোড হওয়ার পর বট আবার `inspectPageState(activePage, ...)` চালায়:
+   - যদি `403`/`429`/`wicket` এরর পায়, সাথে সাথে **`coordinator.release(workerId)`** করে তালা খুলে দেয় (যাতে অন্য চ্যানেল সুযোগ পায়), আর নিজে `rotateProxyAndBrowser()` বা ব্যাকঅফ করে!
+4. **মডিউল পেজ ও হ্যান্ডওভার (`handleModuleSelectionPage`):**
+   সব ঠিক থাকলে ব্রাউজার এখন **`/coe/options`** (`BOOKING → SELECTION`, যেখানে `READING`, `LISTENING`, `WRITING`, `SPEAKING` আছে) পেজে দাঁড়িয়ে আছে।
+   - আমাদের সেটিংসে `"autoSelectModules": false` আছে, তাই `handleModuleSelectionPage()` কোনো চেকবক্স বা `CONTINUE >>` বাটন না ছুঁয়েই ফিরে আসে।
+   - `coordinator.confirm(workerId)` কল হয় (এবং ২ ঘণ্টার `sessionTimer` বাতিল হয়)।
+   - `process.stdout.write("\x07")` টার্মিনালে বীপ সাউন্ড বাজায় এবং `logger.success(...)` প্রিন্ট করে `runWorker()` থেকে `return` করে।
+   - যেহেতু `"closeOtherBrowsersOnMatch": false`, তাই অন্য ওয়ার্কার (`Channel 1`) শুধু পোলিং থামিয়ে শান্ত হয়ে বসে থাকে—কোনো ব্রাউজারই জোর করে বন্ধ হয় না। এখন ক্লায়েন্ট নিজের মডিউল বেছে, পাসপোর্ট দিয়ে, পেমেন্ট কমপ্লিট করতে পারবে!
+
+### Act 5: যদি এখনো কোনো সিট খোলা না থাকে? (পিরিয়ডিক প্রক্সি রোটেশন)
+
+ধরো `findClickableTarget()`-এ `null` এলো (মানে এখনো সিট ছাড়েনি)। তখন এই অংশ চলে:
+
+```js
+pollsOnCurrentProxy += 1;
+
+if (
+  config.rotateProxyEveryPolls > 0 &&
+  pollsOnCurrentProxy >= config.rotateProxyEveryPolls &&
+  proxyPool?.hasMultiple()
+) {
+  const rotated = await rotateProxyAndBrowser(
+    `Scheduled IP rotation after ${pollsOnCurrentProxy} checks`,
+    { markBlocked: false }
+  );
+  if (rotated) {
+    await sleep(1000);
+    continue;
+  }
+}
+```
+- ১ম থেকে ৪র্থ বার পর্যন্ত টার্মিনালে দেখায়: `[check 1/5 via http://103.10.20.1:8000]. Re-checking in 8s...`।
+- প্রতিবার ঘুমানোর আগে `addJitter(config.pollIntervalMs)` ডাকে, মানে কখনো ৮.১ সেকেন্ড, কখনো ৮.৯ সেকেন্ড ঘুমায়।
+- ৫ম বারে (`pollsOnCurrentProxy >= 5`) পৌঁছালেই বট নিজেই `{ markBlocked: false }` দিয়ে পরের প্রক্সি নেয়, পুরনো Chrome বন্ধ করে **নতুন প্রক্সিতে একদম নতুন ফুল Chrome উইন্ডো** খুলে আবার লিংক হিট করা শুরু করে—যাতে একই IP-তে দীর্ঘক্ষণ হিট হয়ে সাইট সন্দেহ না করে!
+
+---
+
+## অধ্যায় ৫: অফলাইনে টেস্ট ও প্যাকেজিং কীভাবে কাজ করে?
+
+1. **[mock-server.js](bot-client/mock-server.js):** Node-এর `http.createServer` দিয়ে `localhost:3000`-এ নকল Goethe সাইট বানায় (`/admin/open`, `/admin/429`, `/admin/forbidden`, `/admin/wicket`, `/coe/options`)।
+2. **[mock-proxy.js](bot-client/mock-proxy.js):** `127.0.0.1:8888` ও `8889`-এ নকল প্রক্সি চালায়। প্রতি রিকোয়েস্টে `Proxy-Authorization: Basic` হেডার (`demo:demo123`) না পেলে `407 Proxy Authentication Required` ফেরত দেয়, আর সঠিক দিলে মূল সার্ভারে পাঠিয়ে টার্মিনালে লগ দেখায়।
+3. **[scripts/check-proxies.mjs](bot-client/scripts/check-proxies.mjs):** `ip.json`-এর প্রতিটি প্রক্সি দিয়ে `headless: true` মোডে Chrome খুলে `api.ipify.org` থেকে আসল Exit IP এবং `targetUrl`-এ `HTTP 200` আসছে নাকি `403` আসছে তা আগে থেকেই টেস্ট করে দেখায়।
+4. **[scripts/build-portable.mjs](bot-client/scripts/build-portable.mjs):** `esbuild` দিয়ে `src/`-এর সব JS ফাইলকে একসাথে `app/bot.cjs`-এ মিনিফাই করে, সাথে ডিজিটাল-সাইনড `node.exe`, `playwright-core`, `config.json`, `ip.json`, আর `Start-BookingAssistant.bat` দিয়ে `dist-portable/` তৈরি করে—যাতে Node.js ছাড়া এবং Windows App Protector চালু থাকা পিসিতেও ডাবল-ক্লিক করেই চলে!
