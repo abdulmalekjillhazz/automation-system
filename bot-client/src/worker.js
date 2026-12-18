@@ -12,13 +12,13 @@ function addJitter(baseMs) {
 }
 
 async function dismissCookieBanner(page) {
-  const acceptBtn = page
+  const rejectBtn = page
     .locator(
-      '#usercentrics-root button[data-testid="uc-accept-all-button"], button:has-text("Accept all"), button:has-text("Alle akzeptieren"), button:has-text("Accept All")'
+      '#usercentrics-root button[data-testid="uc-deny-all-button"], button:has-text("Deny"), button:has-text("Reject all"), button:has-text("Reject All"), button:has-text("Ablehnen")'
     )
     .first();
-  if (await acceptBtn.isVisible().catch(() => false)) {
-    await acceptBtn.click({ timeout: 3000 }).catch(() => {});
+  if (await rejectBtn.isVisible().catch(() => false)) {
+    await rejectBtn.click({ timeout: 3000 }).catch(() => {});
     await sleep(300);
   }
 }
