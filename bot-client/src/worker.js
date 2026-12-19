@@ -11,6 +11,12 @@ function addJitter(baseMs) {
   return baseMs + jitter;
 }
 
+function getRetryDelayMs(config) {
+  const minMs = config.retryMinMs || 5000;
+  const maxMs = Math.max(minMs, config.retryMaxMs || 12000);
+  return minMs + Math.floor(Math.random() * (maxMs - minMs + 1));
+}
+
 async function dismissCookieBanner(page) {
   const rejectBtn = page
     .locator(
@@ -338,13 +344,24 @@ export async function runWorker({
   let browserState;
 
   try {
-    browserState = await openWorkerBrowser({
-      workerId,
-      config,
-      proxy: currentProxy,
-      activeContexts,
-      onUserClosed: onContextClosed,
-    });
+    try {
+      browserState = await openWorkerBrowser({
+        workerId,
+        config,
+        proxy: currentProxy,
+        activeContexts,
+        onUserClosed: onContextClosed,
+      });
+    } catch {
+      await sleep(1500);
+      browserState = await openWorkerBrowser({
+        workerId,
+        config,
+        proxy: currentProxy,
+        activeContexts,
+        onUserClosed: onContextClosed,
+      });
+    }
   } catch (err) {
     logger.channel(
       workerId,
@@ -354,10 +371,45 @@ export async function runWorker({
     return;
   }
 
-  let backoffStep = 0;
   let hasLoadedOnce = false;
   let authNoticePrinted = false;
   let pollsOnCurrentProxy = 0;
+  let consecutiveForbidden = 0;
+
+  async function reopenSameProxyBrowser(reason) {
+    logger.warn(
+      `[Channel ${workerId}] ${reason} -> closing window & reopening fresh browser with SAME proxy ${
+        currentProxy?.server || "direct"
+      }...`
+    );
+
+    browserState.rotating = true;
+    await browserState.context.clearCookies().catch(() => {});
+    await browserState.context.close().catch(() => {});
+    await sleep(500);
+
+    hasLoadedOnce = false;
+    consecutiveForbidden = 0;
+
+    try {
+      browserState = await openWorkerBrowser({
+        workerId,
+        config,
+        proxy: currentProxy,
+        activeContexts,
+        onUserClosed: onContextClosed,
+      });
+    } catch {
+      await sleep(1500);
+      browserState = await openWorkerBrowser({
+        workerId,
+        config,
+        proxy: currentProxy,
+        activeContexts,
+        onUserClosed: onContextClosed,
+      });
+    }
+  }
 
   async function rotateProxyAndBrowser(reason, { markBlocked = true } = {}) {
     if (!proxyPool || !proxyPool.hasMultiple()) return false;
@@ -379,16 +431,26 @@ export async function runWorker({
 
     currentProxy = nextProxy;
     hasLoadedOnce = false;
-    backoffStep = 0;
     pollsOnCurrentProxy = 0;
 
-    browserState = await openWorkerBrowser({
-      workerId,
-      config,
-      proxy: currentProxy,
-      activeContexts,
-      onUserClosed: onContextClosed,
-    });
+    try {
+      browserState = await openWorkerBrowser({
+        workerId,
+        config,
+        proxy: currentProxy,
+        activeContexts,
+        onUserClosed: onContextClosed,
+      });
+    } catch {
+      await sleep(1500);
+      browserState = await openWorkerBrowser({
+        workerId,
+        config,
+        proxy: currentProxy,
+        activeContexts,
+        onUserClosed: onContextClosed,
+      });
+    }
     return true;
   }
 
@@ -397,11 +459,19 @@ export async function runWorker({
     `Started monitoring ${config.targetUrl} (${currentProxy ? `proxy: ${currentProxy.server}` : "direct connection"})`
   );
 
+  let targetPath = "/";
+  try {
+    targetPath = new URL(config.targetUrl).pathname.toLowerCase();
+  } catch {
+    // keep default
+  }
+
   while (!isShuttingDown() && !browserState.closedByUser && !coordinator.isQuotaFull()) {
     const { context, page } = browserState;
     try {
+      const currentlyOnTarget = page.url().toLowerCase().includes(targetPath);
       const response =
-        !hasLoadedOnce || config.reloadMode === "goto"
+        !hasLoadedOnce || config.reloadMode === "goto" || !currentlyOnTarget
           ? await page.goto(config.targetUrl, {
               waitUntil: "domcontentloaded",
               timeout: config.pageTimeoutMs,
@@ -418,15 +488,42 @@ export async function runWorker({
       const issue = await inspectPageState(page, config.targetUrl, status);
 
       if (issue && (issue.type === "forbidden" || issue.type === "rate_limit" || issue.type === "concurrent_booking")) {
-        if ((issue.type === "forbidden" || issue.type === "rate_limit") && (await rotateProxyAndBrowser(issue.detail))) {
+        if (issue.type === "forbidden") {
+          consecutiveForbidden += 1;
+        }
+        if (
+          config.rotateOnBlock &&
+          (issue.type === "forbidden" || issue.type === "rate_limit") &&
+          (await rotateProxyAndBrowser(issue.detail))
+        ) {
+          consecutiveForbidden = 0;
           await sleep(1000);
           continue;
         }
-        backoffStep = Math.min(backoffStep + 1, 5);
-        const waitMs = addJitter(config.highDemandRetryMs * Math.pow(2, backoffStep - 1));
+        const waitMs = getRetryDelayMs(config);
+        const viaLabel = currentProxy ? ` via ${currentProxy.server}` : "";
+        if (
+          issue.type === "forbidden" &&
+          config.restartBrowserAfterForbidden > 0 &&
+          consecutiveForbidden >= config.restartBrowserAfterForbidden
+        ) {
+          await reopenSameProxyBrowser(
+            `${issue.detail} (${consecutiveForbidden}x in a row)`
+          );
+          logger.channel(
+            workerId,
+            `Fresh browser ready${viaLabel}. Waiting ${Math.round(waitMs / 1000)}s before retry...`
+          );
+          await sleep(waitMs);
+          continue;
+        }
+        const streakLabel =
+          issue.type === "forbidden" && config.restartBrowserAfterForbidden > 0
+            ? ` [${consecutiveForbidden}/${config.restartBrowserAfterForbidden}]`
+            : "";
         logger.channel(
           workerId,
-          `${issue.detail}. Backing off for ${Math.round(waitMs / 1000)}s...`
+          `${issue.detail}${viaLabel}${streakLabel}. Waiting ${Math.round(waitMs / 1000)}s before reload...`
         );
         await sleep(waitMs);
         continue;
@@ -443,8 +540,8 @@ export async function runWorker({
         continue;
       }
 
-      backoffStep = 0;
       authNoticePrinted = false;
+      consecutiveForbidden = 0;
 
       const targetButton = await findClickableTarget(page, config);
       if (targetButton) {
@@ -500,19 +597,39 @@ export async function runWorker({
         ) {
           coordinator.release(workerId);
           if (popupPage) await popupPage.close().catch(() => {});
+          if (postClickIssue.type === "forbidden") {
+            consecutiveForbidden += 1;
+          }
           if (
+            config.rotateOnBlock &&
             (postClickIssue.type === "forbidden" || postClickIssue.type === "rate_limit") &&
             (await rotateProxyAndBrowser(postClickIssue.detail))
           ) {
+            consecutiveForbidden = 0;
             await sleep(1000);
             continue;
           }
-          backoffStep = Math.min(backoffStep + 1, 5);
-          const waitMs = addJitter(config.highDemandRetryMs * Math.pow(2, backoffStep - 1));
+          const waitMs = getRetryDelayMs(config);
+          if (
+            postClickIssue.type === "forbidden" &&
+            config.restartBrowserAfterForbidden > 0 &&
+            consecutiveForbidden >= config.restartBrowserAfterForbidden
+          ) {
+            await reopenSameProxyBrowser(
+              `Slot click hit ${postClickIssue.detail} (${consecutiveForbidden}x in a row)`
+            );
+            logger.warn(
+              `[Channel ${workerId}] Released lock & reopened fresh browser${
+                currentProxy ? ` via ${currentProxy.server}` : ""
+              }. Waiting ${Math.round(waitMs / 1000)}s before retry...`
+            );
+            await sleep(waitMs);
+            continue;
+          }
           logger.warn(
-            `[Channel ${workerId}] Slot click hit ${postClickIssue.detail}. Released lock & backing off ${Math.round(
-              waitMs / 1000
-            )}s...`
+            `[Channel ${workerId}] Slot click hit ${postClickIssue.detail}${
+              currentProxy ? ` via ${currentProxy.server}` : ""
+            }. Released lock & waiting ${Math.round(waitMs / 1000)}s before reload...`
           );
           await sleep(waitMs);
           continue;
@@ -563,14 +680,14 @@ export async function runWorker({
       await sleep(addJitter(config.pollIntervalMs));
     } catch (err) {
       if (isShuttingDown() || browserState.closedByUser || coordinator.isQuotaFull()) break;
-      if (isProxyFailureMessage(err.message) && (await rotateProxyAndBrowser("Proxy/network error"))) {
+      if (config.rotateOnBlock && isProxyFailureMessage(err.message) && (await rotateProxyAndBrowser("Proxy/network error"))) {
         await sleep(1000);
         continue;
       }
-      const waitMs = addJitter(config.highDemandRetryMs);
+      const waitMs = getRetryDelayMs(config);
       logger.channel(
         workerId,
-        `Page check interrupted (${err.message.split("\n")[0]}). Retrying in ${Math.round(waitMs / 1000)}s...`
+        `Page check interrupted (${err.message.split("\n")[0]}). Waiting ${Math.round(waitMs / 1000)}s before reload...`
       );
       await sleep(waitMs);
     }

@@ -130,10 +130,17 @@ export async function loadConfig(preferredPathOrDir) {
   );
   const pollIntervalMs = Math.max(3000, Number(config.pollIntervalMs) || 5000);
   const highDemandRetryMs = Math.max(5000, Number(config.highDemandRetryMs) || 10000);
+  const retryMinMs = Math.max(1000, Number(config.retryMinMs) || 5000);
+  const retryMaxMs = Math.max(retryMinMs, Number(config.retryMaxMs) || 12000);
   const pageTimeoutMs = Math.max(10000, Number(config.pageTimeoutMs) || 35000);
   const sessionLimitHours = Math.max(0.1, Number(config.sessionLimitHours) || 2);
   const reloadMode = config.reloadMode === "reload" ? "reload" : "goto";
   const rotateProxyEveryPolls = Math.max(0, Math.floor(Number(config.rotateProxyEveryPolls) || 0));
+  const rotateOnBlock = Boolean(config.rotateOnBlock);
+  const restartBrowserAfterForbidden =
+    config.restartBrowserAfterForbidden === undefined
+      ? 3
+      : Math.max(0, Math.floor(Number(config.restartBrowserAfterForbidden) || 0));
 
   const modulesToSelect =
     Array.isArray(config.modulesToSelect) && config.modulesToSelect.length > 0
@@ -174,10 +181,14 @@ export async function loadConfig(preferredPathOrDir) {
     maxStandbyReserve,
     pollIntervalMs,
     highDemandRetryMs,
+    retryMinMs,
+    retryMaxMs,
     pageTimeoutMs,
     sessionLimitHours,
     reloadMode,
     rotateProxyEveryPolls,
+    rotateOnBlock,
+    restartBrowserAfterForbidden,
     closeOtherBrowsersOnMatch: Boolean(config.closeOtherBrowsersOnMatch),
     autoSelectModules: Boolean(config.autoSelectModules),
     modulesToSelect,

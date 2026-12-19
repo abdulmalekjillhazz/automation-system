@@ -171,12 +171,25 @@ async function main() {
     }`
   );
   console.log(` Reload Mode     : ${config.reloadMode}`);
+  const retryMinSec = Math.round(config.retryMinMs / 1000);
+  const retryMaxSec = Math.round(config.retryMaxMs / 1000);
+  const proxyPolicy = [
+    config.rotateOnBlock
+      ? "rotate on block"
+      : `pinned per worker (retry ${retryMinSec}-${retryMaxSec}s on block${
+          config.restartBrowserAfterForbidden > 0
+            ? `, reopen same proxy after ${config.restartBrowserAfterForbidden}x 403`
+            : ""
+        })`,
+    config.rotateProxyEveryPolls > 0 ? `rotate every ${config.rotateProxyEveryPolls} polls` : null,
+  ]
+    .filter(Boolean)
+    .join(" + ");
+
   console.log(
     ` Proxy Mode      : ${
       config.useCustomProxies
-        ? `Enabled (${config.proxies.length} proxies, rotate on block${
-            config.rotateProxyEveryPolls > 0 ? ` + every ${config.rotateProxyEveryPolls} polls` : ""
-          })`
+        ? `Enabled (${config.proxies.length} proxies, ${proxyPolicy})`
         : "Direct connection (ip.json empty/disabled)"
     }`
   );

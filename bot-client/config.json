@@ -16,14 +16,18 @@
   "matchText": "",
   "dateHint": "",
   "formatHint": "",
-  "workers": 3,
-  "maxStandbyReserve": 1,
+  "workers": 10,
+  "maxStandbyReserve": 10,
   "pollIntervalMs": 8000,
   "highDemandRetryMs": 12000,
+  "retryMinMs": 5000,
+  "retryMaxMs": 12000,
+  "restartBrowserAfterForbidden": 3,
   "pageTimeoutMs": 35000,
   "sessionLimitHours": 3,
   "reloadMode": "goto",
-  "rotateProxyEveryPolls": 5,
+  "rotateProxyEveryPolls": 0,
+  "rotateOnBlock": false,
   "closeOtherBrowsersOnMatch": false,
   "autoSelectModules": false,
   "modulesToSelect": [
@@ -33,6 +37,6 @@
     "SPRECHEN"
   ],
   "autoClickProceed": false,
-  "useCustomProxies": false,
+  "useCustomProxies": true,
   "proxyFile": "ip.json"
 }
